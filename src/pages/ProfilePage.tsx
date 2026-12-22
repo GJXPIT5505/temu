@@ -3,8 +3,7 @@ import { Save, ShieldCheck, Trash2, LogOut, Trophy, Mic, Clock, Eye, Check } fro
 import { INDONESIAN_CITIES, INTEREST_TAGS, type InterestTag, type ProfileVisibility } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
 import { TemuAvatar } from '../components/Illustrations';
-
-const AVATAR_COLORS = ['#C96B45', '#264A3D', '#F4C66A', '#F3C7C7', '#E07A5F', '#4A6B5D'];
+import { AvatarCustomizer } from '../components/AvatarCustomizer';
 
 export function ProfilePage() {
   const { user, authMode, setShowAuthModal, updateProfile, logout, deleteAccount, setShowGuidelines, setRoute } = useTemu();
@@ -53,7 +52,7 @@ export function ProfilePage() {
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-extrabold">{user.displayName}</h1>
               <span className="rounded-full bg-[#264A3D]/12 text-[#264A3D] px-2.5 py-0.5 text-[10px] font-extrabold uppercase">
-                {authMode === 'supabase' ? 'Supabase Auth' : 'Sesi Lokal'}
+                {authMode === 'supabase' ? 'Akun Terverifikasi' : 'Profil TEMU'}
               </span>
             </div>
             <p className="text-xs text-[#5C574D] font-semibold">
@@ -130,35 +129,15 @@ export function ProfilePage() {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-4">
-          <div>
-            <label className="block text-xs font-bold mb-1.5">Warna Avatar</label>
-            <div className="flex gap-2">
-              {AVATAR_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setAvatarColor(c)}
-                  style={{ backgroundColor: c }}
-                  className={`h-7 w-7 rounded-full border-2 ${
-                    avatarColor === c ? 'border-[#24231F] scale-110' : 'border-transparent'
-                  }`}
-                  aria-label={`Pilih warna ${c}`}
-                />
-              ))}
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-bold mb-1.5">Variasi Karakter</label>
-            <button
-              type="button"
-              onClick={() => setAvatarSeed(Math.random().toString(36).slice(2, 9))}
-              className="temu-btn-secondary rounded-xl px-3 py-1.5 text-xs font-bold"
-            >
-              Acak Gaya Avatar
-            </button>
-          </div>
-        </div>
+        <AvatarCustomizer
+          seed={avatarSeed}
+          color={avatarColor}
+          name={displayName || user.displayName}
+          onChange={(nextSeed, nextColor) => {
+            setAvatarSeed(nextSeed);
+            setAvatarColor(nextColor);
+          }}
+        />
 
         <div>
           <label className="block text-xs font-bold mb-1.5">Minat Nongkrong</label>

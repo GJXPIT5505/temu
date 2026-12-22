@@ -41,6 +41,8 @@ interface TemuContextValue {
     city: string;
     interests: InterestTag[];
     ageVerified13Plus: boolean;
+    avatarSeed?: string;
+    avatarColor?: string;
   }) => void;
   loginSupabaseEmail: (email: string, password: string, mode: 'signin' | 'signup', displayName?: string) => Promise<string | null>;
   loginSupabaseGoogle: () => Promise<string | null>;
@@ -263,6 +265,8 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       city: string;
       interests: InterestTag[];
       ageVerified13Plus: boolean;
+      avatarSeed?: string;
+      avatarColor?: string;
     }) => {
       const colors = ['#C96B45', '#264A3D', '#F4C66A', '#E07A5F'];
       const id = `u-${Math.random().toString(36).slice(2, 10)}`;
@@ -272,8 +276,8 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         displayName: data.displayName.trim() || 'Teman TEMU',
         city: data.city,
         bio: `Halo dari ${data.city}! Yuk ngobrol & mabar santuy di TEMU.`,
-        avatarSeed: data.username || id,
-        avatarColor: colors[Math.floor(Math.random() * colors.length)],
+        avatarSeed: data.avatarSeed || data.username || id,
+        avatarColor: data.avatarColor || colors[Math.floor(Math.random() * colors.length)],
         interests: data.interests.length > 0 ? data.interests : ['Gaming', 'Random Talk'],
         online: true,
         visibility: 'public',
