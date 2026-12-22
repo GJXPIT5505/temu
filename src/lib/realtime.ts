@@ -1,4 +1,4 @@
-import { io, type Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
 import type {
   BannedAccount,
   FlaggedAccountSummary,
@@ -13,16 +13,151 @@ import type {
 
 export const SERVER_URL = import.meta.env.VITE_SERVER_URL?.trim() || '';
 
-let socketInstance: Socket | null = null;
+type Listener = (...args: any[]) => void;
 
-export function getSocket(): Socket {
+export interface RealtimeSocket {
+  connected: boolean;
+  on(event: string, listener: Listener): void;
+  off(event: string, listener?: Listener): void;
+  emit(event: string, ...args: any[]): void;
+}
+
+/**
+ * Lightweight native WebSocket adapter matching the Socket.IO client surface
+ * so the frontend works seamlessly against Cloudflare Workers Durable Objects (/ws).
+ */
+class WorkerWebSocketClient implements RealtimeSocket {
+  private ws: WebSocket | null = null;
+  private listeners = new Map<string, Set<Listener>>();
+  private pendingAcks = new Map<string, Listener>();
+  private queue: string[] = [];
+  private wsUrl: string;
+  private reconnectTimer: number | null = null;
+  public connected = false;
+
+  constructor(baseUrl: string) {
+    const httpUrl = baseUrl.replace(/\/+$/, '');
+    this.wsUrl = httpUrl.replace(/^http/i, 'ws') + '/ws';
+    this.connect();
+  }
+
+  private connect() {
+    try {
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+
+      ws.onopen = () => {
+        this.connected = true;
+        while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
+          ws.send(this.queue.shift()!);
+        }
+        this.dispatch('connect');
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(String(evt.data)) as { event: string; data: unknown; ackId?: string };
+          if (msg.event === '__ack__' && msg.ackId) {
+            const cb = this.pendingAcks.get(msg.ackId);
+            if (cb) {
+              this.pendingAcks.delete(msg.ackId);
+              cb(msg.data);
+            }
+            return;
+          }
+          this.dispatch(msg.event, msg.data);
+        } catch {
+          // ignore malformed frame
+        }
+      };
+
+      ws.onclose = () => {
+        const wasConnected = this.connected;
+        this.connected = false;
+        this.ws = null;
+        if (wasConnected) this.dispatch('disconnect');
+        if (this.reconnectTimer === null) {
+          this.reconnectTimer = window.setTimeout(() => {
+            this.reconnectTimer = null;
+            this.connect();
+          }, 2000);
+        }
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    } catch {
+      // retry on next timer
+    }
+  }
+
+  private dispatch(event: string, ...args: unknown[]) {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const fn of set) fn(...args);
+  }
+
+  on(event: string, listener: Listener) {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(listener);
+  }
+
+  off(event: string, listener?: Listener) {
+    if (!listener) {
+      this.listeners.delete(event);
+      return;
+    }
+    this.listeners.get(event)?.delete(listener);
+  }
+
+  emit(event: string, ...args: any[]) {
+    let payload: unknown = {};
+    let cb: Listener | undefined;
+    if (args.length === 1 && typeof args[0] === 'function') {
+      cb = args[0];
+    } else if (args.length >= 1) {
+      payload = args[0];
+      if (typeof args[1] === 'function') cb = args[1];
+    }
+
+    let ackId: string | undefined;
+    if (cb) {
+      ackId = `ack-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      this.pendingAcks.set(ackId, cb);
+    }
+
+    const frame = JSON.stringify(ackId ? { event, data: payload, ackId } : { event, data: payload });
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(frame);
+    } else {
+      if (this.queue.length < 40) this.queue.push(frame);
+    }
+  }
+}
+
+let socketInstance: RealtimeSocket | null = null;
+
+function isWorkerBackend(url: string): boolean {
+  return Boolean(url && !url.includes('localhost') && !url.includes('127.0.0.1'));
+}
+
+export function getSocket(): RealtimeSocket {
   if (!socketInstance) {
-    socketInstance = io(SERVER_URL || window.location.origin, {
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionAttempts: 10,
-      reconnectionDelay: 1000,
-    });
+    if (isWorkerBackend(SERVER_URL)) {
+      socketInstance = new WorkerWebSocketClient(SERVER_URL);
+    } else {
+      socketInstance = io(SERVER_URL || window.location.origin, {
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        reconnectionAttempts: 10,
+        reconnectionDelay: 1000,
+      }) as unknown as RealtimeSocket;
+    }
   }
   return socketInstance;
 }
