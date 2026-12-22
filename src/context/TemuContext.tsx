@@ -5,6 +5,7 @@ import type {
   FriendRequestItem,
   GameId,
   InterestTag,
+  LivePresenceStats,
   ProfileVisibility,
   UserProfile,
   VoiceRoom,
@@ -21,6 +22,7 @@ interface TemuContextValue {
   authMode: 'supabase' | 'local';
   serverOnline: boolean;
   livekitConfigured: boolean;
+  liveStats: LivePresenceStats;
   rooms: VoiceRoom[];
   refreshRooms: () => Promise<void>;
   activeRoom: VoiceRoom | null;
@@ -86,6 +88,11 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   const [authMode, setAuthMode] = useState<'supabase' | 'local'>(isSupabaseConfigured ? 'supabase' : 'local');
   const [serverOnline, setServerOnline] = useState(false);
   const [livekitConfigured, setLivekitConfigured] = useState(false);
+  const [liveStats, setLiveStats] = useState<LivePresenceStats>({
+    onlineCount: 0,
+    inRoomsCount: 0,
+    playingCount: 0,
+  });
   const [rooms, setRooms] = useState<VoiceRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<VoiceRoom | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | undefined>(undefined);
@@ -193,6 +200,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       const [health, list] = await Promise.all([fetchServerHealth(), fetchRoomsApi({ visibility: 'public' })]);
       setServerOnline(health.ok);
       setLivekitConfigured(health.livekitConfigured);
+      if (health.presence) setLiveStats(health.presence);
       setRooms(list);
     } catch {
       setServerOnline(false);
@@ -204,6 +212,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     const socket = getSocket();
     const onSnapshot = (list: VoiceRoom[]) => {
       setRooms(list);
+    };
+    const onPresence = (stats: LivePresenceStats) => {
+      if (stats && typeof stats.onlineCount === 'number') setLiveStats(stats);
     };
     const onConnect = () => {
       setServerOnline(true);
@@ -218,12 +229,14 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
 
     socket.emit('rooms:subscribe');
     socket.on('rooms:snapshot', onSnapshot);
+    socket.on('presence:stats', onPresence);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('account:banned', onAccountBanned);
     return () => {
       socket.emit('rooms:unsubscribe');
       socket.off('rooms:snapshot', onSnapshot);
+      socket.off('presence:stats', onPresence);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('account:banned', onAccountBanned);
@@ -235,6 +248,13 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       getSocket().emit('game:identify', { userId: user.id });
     }
   }, [user]);
+
+  useEffect(() => {
+    getSocket().emit('presence:activity', {
+      activity: activeGameId ? 'playing' : 'browsing',
+      gameId: activeGameId,
+    });
+  }, [activeGameId]);
 
   const loginLocal = useCallback(
     (data: {
@@ -495,6 +515,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         authMode,
         serverOnline,
         livekitConfigured,
+        liveStats,
         rooms,
         refreshRooms,
         activeRoom,

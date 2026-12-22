@@ -299,3 +299,9 @@ export interface LiveKitTokenResponse {
   identity?: string;
   message: string;
 }
+
+export interface LivePresenceStats {
+  onlineCount: number;
+  inRoomsCount: number;
+  playingCount: number;
+}

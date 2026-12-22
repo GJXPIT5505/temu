@@ -3,6 +3,7 @@ import type {
   BannedAccount,
   FlaggedAccountSummary,
   LiveKitTokenResponse,
+  LivePresenceStats,
   ReportStatus,
   RoomCapacity,
   RoomCategory,
@@ -178,6 +179,7 @@ export async function fetchServerHealth(): Promise<{
   ok: boolean;
   livekitConfigured: boolean;
   activeRooms: number;
+  presence?: LivePresenceStats;
 }> {
   return apiFetch('/api/health');
 }

@@ -9,6 +9,7 @@ import { SEED_ROOMS } from '../shared/seedData.ts';
 import type {
   GameId,
   LiveKitTokenResponse,
+  LivePresenceStats,
   RoomCapacity,
   RoomCategory,
   RoomMessage,
@@ -83,6 +84,25 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
   // In-memory Voice Rooms store seeded with live Nusantara rooms
   const rooms = new Map<string, VoiceRoom>();
   const roomMessages = new Map<string, RoomMessage[]>();
+  const socketPresence = new Map<string, { inRoom: boolean; playing: boolean }>();
+
+  function getPresenceStats(): LivePresenceStats {
+    let inRoomsCount = 0;
+    let playingCount = 0;
+    for (const p of socketPresence.values()) {
+      if (p.inRoom) inRoomsCount += 1;
+      if (p.playing) playingCount += 1;
+    }
+    return {
+      onlineCount: socketPresence.size,
+      inRoomsCount,
+      playingCount,
+    };
+  }
+
+  function broadcastPresence() {
+    io.emit('presence:stats', getPresenceStats());
+  }
 
   function getBanMessage(userId: string): string | null {
     const ban = moderationStore.isBanned(userId);
@@ -224,6 +244,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       service: 'temu-realtime-server',
       livekitConfigured: isLiveKitConfigured(),
       activeRooms: rooms.size,
+      presence: getPresenceStats(),
       timestamp: Date.now(),
     });
   });
@@ -523,6 +544,19 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     let joinedGameSessionId: string | null = null;
     let lastSelfStateAt = 0;
 
+    socketPresence.set(socket.id, { inRoom: false, playing: false });
+    broadcastPresence();
+
+    socket.on('presence:activity', ({ activity, gameId }: { activity?: string; gameId?: string | null }) => {
+      const entry = socketPresence.get(socket.id);
+      if (!entry) return;
+      const nextPlaying = activity === 'playing' && Boolean(gameId);
+      if (entry.playing !== nextPlaying) {
+        entry.playing = nextPlaying;
+        broadcastPresence();
+      }
+    });
+
     // Lobby room subscription so only users browsing rooms receive coalesced snapshots
     socket.on('rooms:subscribe', () => {
       socket.join('rooms:lobby');
@@ -576,6 +610,9 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       currentUserId = user.userId;
       socket.data.userId = user.userId;
       socket.join(`voice:${room.id}`);
+      const pEntry = socketPresence.get(socket.id);
+      if (pEntry) pEntry.inRoom = true;
+      broadcastPresence();
 
       io.to(`voice:${room.id}`).emit('room:state', room);
       broadcastPublicRooms();
@@ -587,6 +624,9 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       handleLeaveVoiceRoom(joinedRoomId, currentUserId, socket.id);
       socket.leave(`voice:${joinedRoomId}`);
       joinedRoomId = null;
+      const pEntry = socketPresence.get(socket.id);
+      if (pEntry) pEntry.inRoom = false;
+      broadcastPresence();
     });
 
     socket.on('room:chat', ({ roomId, text }, cb) => {
@@ -790,6 +830,8 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     });
 
     socket.on('disconnect', () => {
+      socketPresence.delete(socket.id);
+      broadcastPresence();
       if (joinedRoomId && currentUserId) {
         handleLeaveVoiceRoom(joinedRoomId, currentUserId, socket.id);
       }

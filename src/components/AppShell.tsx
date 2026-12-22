@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck, Radio } from 'lucide-react';
+import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck } from 'lucide-react';
 import { useTemu, type AppRoute } from '../context/TemuContext';
 import { TemuAvatar, TemuLogo } from './Illustrations';
 
@@ -19,6 +19,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     user,
     setShowAuthModal,
     serverOnline,
+    liveStats,
     activeRoom,
     friendRequests,
     setShowGuidelines,
@@ -80,13 +81,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
 
             <div
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 serverOnline ? 'bg-[#E9F2EC] text-[#264A3D]' : 'bg-[#FCEEEF] text-[#C96B45]'
               }`}
-              title="Status server realtime Socket.IO"
+              title={`Online sekarang: ${liveStats.onlineCount} orang · Di Voice Room: ${liveStats.inRoomsCount} · Sedang main game: ${liveStats.playingCount}`}
             >
-              <Radio className="h-3 w-3" />
-              <span>{serverOnline ? 'Live' : 'Offline'}</span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  serverOnline ? 'bg-[#2E7D5B] animate-pulse' : 'bg-[#C96B45]'
+                }`}
+              />
+              {serverOnline ? (
+                <span>
+                  {Math.max(1, liveStats.onlineCount)} online
+                  {liveStats.playingCount > 0 ? ` · ${liveStats.playingCount} main` : ''}
+                </span>
+              ) : (
+                <span>Offline</span>
+              )}
             </div>
 
             {user ? (

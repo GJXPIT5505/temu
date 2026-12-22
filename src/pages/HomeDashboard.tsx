@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, Gamepad2, Users, ArrowRight, Radio, Calendar, Compass, RefreshCw } from 'lucide-react';
+import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { COMMUNITY_EVENTS } from '../../shared/seedData';
 import { useTemu } from '../context/TemuContext';
@@ -9,7 +9,7 @@ import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
 import { playSfx } from '../games/soundSynth';
 
 export function HomeDashboard() {
-  const { user, rooms, setRoute, openVoiceRoom, openGame, communityUsers, friendIds, livekitConfigured } = useTemu();
+  const { user, rooms, setRoute, openVoiceRoom, openGame, communityUsers, friendIds, livekitConfigured, serverOnline, liveStats } = useTemu();
 
   const [now, setNow] = useState(() => new Date());
   const [quoteIdx, setQuoteIdx] = useState(() => Math.floor(Math.random() * 5));
@@ -125,18 +125,25 @@ export function HomeDashboard() {
         </div>
       </section>
 
-      {/* Subtle Honest Status Strip */}
+      {/* Live Online & Voice Status Strip */}
       <div className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/8 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 text-[#6A6357]">
-          <Radio className="h-3.5 w-3.5 text-[#264A3D]" />
+        <div className="flex flex-wrap items-center gap-2 text-[#6A6357]">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              serverOnline ? 'bg-[#2E7D5B] animate-pulse' : 'bg-[#C96B45]'
+            }`}
+          />
           <span>
-            Multiplayer & Room Realtime (Socket.IO) <strong className="text-[#264A3D]">Aktif</strong> ·{' '}
+            <strong className="text-[#264A3D]">{serverOnline ? Math.max(1, liveStats.onlineCount) : 0} orang online</strong>
+            {' · '}
+            <strong className="text-[#24231F]">{liveStats.inRoomsCount} di Voice Room</strong>
+            {' · '}
+            <strong className="text-[#C96B45]">{liveStats.playingCount} sedang main</strong>
+            {' · '}
             {livekitConfigured ? (
-              <strong className="text-[#264A3D]">LiveKit WebRTC Voice Terhubung</strong>
+              <strong className="text-[#264A3D]">LiveKit Voice Aktif</strong>
             ) : (
-              <span className="text-[#C96B45] font-medium">
-                LiveKit Voice SFU memerlukan konfigurasi .env (UI, chat & moderasi tetap aktif)
-              </span>
+              <span className="text-[#C96B45] font-medium">LiveKit Voice belum diset</span>
             )}
           </span>
         </div>

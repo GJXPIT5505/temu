@@ -5,6 +5,7 @@ import type {
   FlaggedAccountSummary,
   GameId,
   LiveKitTokenResponse,
+  LivePresenceStats,
   ReportStatus,
   RoomCapacity,
   RoomCategory,
@@ -132,6 +133,7 @@ interface ClientSession {
   lobbySubscribed: boolean;
   joinedRoomId: string | null;
   joinedGameSessionId: string | null;
+  activeGameId: string | null;
   lastSelfStateAt: number;
 }
 
@@ -391,6 +393,27 @@ export class TemuHub extends DurableObject<Env> {
     }
   }
 
+  private getPresenceStats(): LivePresenceStats {
+    let inRoomsCount = 0;
+    let playingCount = 0;
+    for (const c of this.clients.values()) {
+      if (c.joinedRoomId) inRoomsCount += 1;
+      if (c.joinedGameSessionId || c.activeGameId) playingCount += 1;
+    }
+    return {
+      onlineCount: this.clients.size,
+      inRoomsCount,
+      playingCount,
+    };
+  }
+
+  private broadcastPresence() {
+    const stats = this.getPresenceStats();
+    for (const c of this.clients.values()) {
+      this.sendTo(c.ws, 'presence:stats', stats);
+    }
+  }
+
   private broadcastLobby() {
     const publicList = Array.from(this.rooms.values())
       .filter((r) => !r.isPrivate)
@@ -491,9 +514,11 @@ export class TemuHub extends DurableObject<Env> {
         lobbySubscribed: false,
         joinedRoomId: null,
         joinedGameSessionId: null,
+        activeGameId: null,
         lastSelfStateAt: 0,
       };
       this.clients.set(server, session);
+      this.broadcastPresence();
 
       server.addEventListener('message', (evt) => {
         try {
@@ -518,6 +543,7 @@ export class TemuHub extends DurableObject<Env> {
           if (res.session) this.broadcastGameSession(session.joinedGameSessionId, 'game:state', res.session);
         }
         this.clients.delete(server);
+        this.broadcastPresence();
       };
       server.addEventListener('close', cleanup);
       server.addEventListener('error', cleanup);
@@ -536,6 +562,7 @@ export class TemuHub extends DurableObject<Env> {
           service: 'temu-cloudflare-worker',
           livekitConfigured: this.isLiveKitConfigured(),
           activeRooms: this.rooms.size,
+          presence: this.getPresenceStats(),
           timestamp: Date.now(),
         },
         200,
@@ -862,6 +889,14 @@ export class TemuHub extends DurableObject<Env> {
       if (data.userId) session.userId = String(data.userId);
       return;
     }
+    if (event === 'presence:activity') {
+      const nextGame = data.activity === 'playing' && data.gameId ? String(data.gameId) : null;
+      if (session.activeGameId !== nextGame) {
+        session.activeGameId = nextGame;
+        this.broadcastPresence();
+      }
+      return;
+    }
 
     if (event === 'room:join') {
       const roomId = String(data.roomId ?? '');
@@ -907,6 +942,7 @@ export class TemuHub extends DurableObject<Env> {
       session.userId = user.userId;
       this.broadcastVoiceRoom(room.id, 'room:state', room);
       this.broadcastLobby();
+      this.broadcastPresence();
       return reply({ room, messages: this.roomMessages.get(room.id) ?? [] });
     }
 
@@ -914,6 +950,7 @@ export class TemuHub extends DurableObject<Env> {
       if (session.joinedRoomId && session.userId) {
         this.handleLeaveVoiceRoom(session.joinedRoomId, session.userId, session.socketId);
         session.joinedRoomId = null;
+        this.broadcastPresence();
       }
       return;
     }
@@ -1050,6 +1087,7 @@ export class TemuHub extends DurableObject<Env> {
       const gs = this.gameEngine.createSession(data.gameId as GameId, player, len);
       session.joinedGameSessionId = gs.sessionId;
       session.userId = player.userId;
+      this.broadcastPresence();
       return reply({ session: gs, secret: this.gameEngine.getSecretForPlayer(gs.sessionId, player.userId) });
     }
 
@@ -1063,6 +1101,7 @@ export class TemuHub extends DurableObject<Env> {
       session.joinedGameSessionId = res.session.sessionId;
       session.userId = player.userId;
       this.broadcastGameSession(res.session.sessionId, 'game:state', res.session);
+      this.broadcastPresence();
       return reply({ session: res.session, secret: this.gameEngine.getSecretForPlayer(res.session.sessionId, player.userId) });
     }
 
@@ -1093,6 +1132,7 @@ export class TemuHub extends DurableObject<Env> {
         const res = this.gameEngine.leaveSession(sessionId, session.userId);
         if (session.joinedGameSessionId === sessionId) session.joinedGameSessionId = null;
         if (res.session) this.broadcastGameSession(sessionId, 'game:state', res.session);
+        this.broadcastPresence();
       }
     }
   }

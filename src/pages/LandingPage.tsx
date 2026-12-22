@@ -101,7 +101,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage() {
-  const { user, setRoute, setShowAuthModal, rooms, openVoiceRoom, openGame, setShowGuidelines } = useTemu();
+  const { user, setRoute, setShowAuthModal, rooms, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats } = useTemu();
   const [selectedVibe, setSelectedVibe] = useState<VibeKey>('ngakak');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [now, setNow] = useState(() => new Date());
@@ -159,6 +159,18 @@ export function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2">
+            {serverOnline && (
+              <div
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#E9F2EC] border border-[#264A3D]/12 px-3 py-1.5 text-[11px] font-bold text-[#264A3D]"
+                title={`Online: ${liveStats.onlineCount} · Di Voice Room: ${liveStats.inRoomsCount} · Sedang main: ${liveStats.playingCount}`}
+              >
+                <span className="h-2 w-2 rounded-full bg-[#2E7D5B] animate-pulse" />
+                <span>
+                  {Math.max(1, liveStats.onlineCount)} online
+                  {liveStats.playingCount > 0 ? ` · ${liveStats.playingCount} main` : ''}
+                </span>
+              </div>
+            )}
             <button
               onClick={() => {
                 playSfx('click', 0.6);
