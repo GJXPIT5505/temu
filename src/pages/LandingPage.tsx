@@ -1,0 +1,864 @@
+import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  ArrowRight,
+  Mic,
+  Calendar,
+  MapPin,
+  ShieldCheck,
+  Users,
+  Play,
+  Clock,
+  Sparkles,
+  ChevronDown,
+  Headphones,
+} from 'lucide-react';
+import { GAMES_CATALOG } from '../../shared/gamesCatalog';
+import { COMMUNITY_EVENTS, COMMUNITY_USERS, TESTIMONIALS } from '../../shared/seedData';
+import type { GameId } from '../../shared/types';
+import { useTemu } from '../context/TemuContext';
+import { HeroNusantaraIllustration, TemuAvatar, TemuLogo, VoiceWaveAnimation } from '../components/Illustrations';
+import { GameIllustration } from '../components/GameIllustrations';
+import { playSfx } from '../games/soundSynth';
+import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
+
+type VibeKey = 'ngakak' | 'chill' | 'mabar' | 'produktif';
+
+const VIBE_OPTIONS: {
+  id: VibeKey;
+  label: string;
+  chipBg: string;
+  mascotQuote: string;
+  gameIds: GameId[];
+  roomHint: string;
+}[] = [
+  {
+    id: 'ngakak',
+    label: 'Pengen Ngakak',
+    chipBg: 'bg-[#FFF5EF] border-[#F0C8B5] text-[#C96B45]',
+    mascotQuote: 'Gas main Impostor Nusantara atau Debat Receh biar satu tongkrongan ketawa bareng!',
+    gameIds: ['impostor-nusantara', 'gambar-dan-tebak', 'debat-receh'],
+    roomHint: 'Mabar Santuy',
+  },
+  {
+    id: 'chill',
+    label: 'Chill & Deep Talk',
+    chipBg: 'bg-[#F2F8F4] border-[#BBD9C6] text-[#264A3D]',
+    mascotQuote: 'Seduh wedang jahe dulu, yuk buka Angkringan Deep Talk atau Karaoke Senja santai.',
+    gameIds: ['angkringan-deep-talk', 'karaoke-room', 'virtual-nongkrong'],
+    roomHint: 'Angkringan Malam',
+  },
+  {
+    id: 'mabar',
+    label: 'Adu Refleks',
+    chipBg: 'bg-[#FFFBEF] border-[#F2DC9B] text-[#B37819]',
+    mascotQuote: 'Siapin jempolmu! Rebut skor tertinggi di Tangkap Cilok & Balap Kelereng Nusantara.',
+    gameIds: ['tangkap-cilok', 'balap-kelereng', 'balap-becak'],
+    roomHint: 'Mabar Santuy',
+  },
+  {
+    id: 'produktif',
+    label: 'Nugas & Trivia',
+    chipBg: 'bg-[#FFF4F6] border-[#F1C5CE] text-[#C75D77]',
+    mascotQuote: 'Nugas skripsi ditemenin Ruang Produktif Pomodoro, pas break langsung Quiz Nusantara!',
+    gameIds: ['quiz-nusantara', 'tebak-daerah', 'memory-card'],
+    roomHint: 'Ruang Produktif',
+  },
+];
+
+const MARQUEE_ITEMS = [
+  'Angkringan Tugu',
+  'Impostor Nusantara',
+  'Open Mic Santuy',
+  'Tangkap Cilok',
+  'Debat Bubur Diaduk',
+  'Karaoke Senja',
+  'Bestie LDR Lintas Pulau',
+  'Gambar & Tebak Live',
+  'Ruang Produktif Skripsi',
+  'Balap Kelereng',
+  'Bukan Aplikasi Dating',
+  'Quiz Nusantara',
+];
+
+const FAQ_ITEMS = [
+  {
+    q: 'Apakah TEMU adalah aplikasi dating?',
+    a: 'Bukan. TEMU dirancang murni sebagai tempat nongkrong virtual, voice hangout, dan social gaming untuk mencari teman, main bareng bestie, dan komunitas hobi di seluruh Indonesia — tanpa fitur swipe-to-date.',
+  },
+  {
+    q: 'Apakah gratis dan bisa dimainkan di HP tanpa install?',
+    a: 'Ya! TEMU langsung jalan ringan di browser HP Android, iPhone (Safari), tablet, maupun laptop/PC. Kamu juga bisa menambahkannya ke layar utama HP seperti aplikasi (PWA).',
+  },
+  {
+    q: 'Apakah mikrofon otomatis menyala saat masuk Voice Room?',
+    a: 'Tidak pernah. Demi keamanan dan kenyamanan, mikrofon selalu mati saat kamu masuk room. Kamu bisa pilih mode Listen-Only dulu atau klik aktifkan mic dengan izin browser secara eksplisit, dan percakapan tidak direkam secara default.',
+  },
+  {
+    q: 'Game apa saja yang bisa dimainkan bareng teman?',
+    a: 'Ada 30 game interaktif dalam 4 kategori — termasuk Impostor Nusantara, Gambar & Tebak, Tangkap Cilok, Balap Kelereng, Balap Becak, Quiz Nusantara, Tebak Kata, Sambung Kata, Debat Receh, Karaoke Room, hingga Angkringan Deep Talk.',
+  },
+];
+
+export function LandingPage() {
+  const { user, setRoute, setShowAuthModal, rooms, openVoiceRoom, openGame, setShowGuidelines } = useTemu();
+  const [selectedVibe, setSelectedVibe] = useState<VibeKey>('ngakak');
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [now, setNow] = useState(() => new Date());
+  const [mascotTick, setMascotTick] = useState(0);
+
+  useEffect(() => {
+    const t1 = setInterval(() => setNow(new Date()), 30_000);
+    const t2 = setInterval(() => setMascotTick((n) => n + 1), 6500);
+    return () => {
+      clearInterval(t1);
+      clearInterval(t2);
+    };
+  }, []);
+
+  const timeVibe = getCurrentTimeVibe(now);
+  const liveTimeQuote = timeVibe.quotes[mascotTick % timeVibe.quotes.length];
+
+  const featuredGames = GAMES_CATALOG.filter((g) => g.featured).slice(0, 6);
+  const featuredRooms = rooms.slice(0, 4);
+  const activeVibe = VIBE_OPTIONS.find((v) => v.id === selectedVibe) ?? VIBE_OPTIONS[0];
+  const vibeGames = activeVibe.gameIds
+    .map((id) => GAMES_CATALOG.find((g) => g.id === id))
+    .filter((g): g is NonNullable<typeof g> => Boolean(g));
+  const vibeRoom = rooms.find((r) => r.category === activeVibe.roomHint) ?? rooms[0];
+
+  const handleEnter = () => {
+    playSfx('open', 0.8);
+    if (user) setRoute('home');
+    else setShowAuthModal(true);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FFF7E8] text-[#24231F]">
+      {/* Floating Gen-Z Editorial Header */}
+      <header className="sticky top-0 z-30 border-b border-[#24231F]/6 bg-[#FFF7E8]/85 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl px-4 sm:px-8 h-16 sm:h-18 flex items-center justify-between">
+          <TemuLogo />
+
+          <nav className="hidden md:flex items-center gap-7 text-[13.5px] font-semibold text-[#6A6357]" aria-label="Navigasi landing page">
+            <a href="#vibe-check" className="hover:text-[#24231F] transition">
+              Vibe Check
+            </a>
+            <a href="#featured-rooms" className="hover:text-[#24231F] transition">
+              Voice Rooms
+            </a>
+            <a href="#trending-games" className="hover:text-[#24231F] transition">
+              30 Games
+            </a>
+            <a href="#temukan-teman" className="hover:text-[#24231F] transition">
+              Temukan Teman
+            </a>
+            <a href="#faq" className="hover:text-[#24231F] transition">
+              FAQ
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                playSfx('click', 0.6);
+                setRoute('rooms');
+              }}
+              className="hidden sm:inline-flex temu-btn-secondary rounded-full px-4 py-2 text-xs font-semibold"
+            >
+              Jelajahi Room
+            </button>
+            <button onClick={handleEnter} className="temu-btn-forest rounded-full px-5 py-2 text-xs font-bold">
+              {user ? 'Buka Aplikasi' : 'Masuk ke TEMU'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* COZY PLAYFUL GEN-Z HERO */}
+        <section className="relative pt-10 pb-14 sm:pt-16 sm:pb-20 px-4 sm:px-8 overflow-hidden">
+          <div className="mx-auto max-w-4xl text-center relative">
+            {/* Cute Floating Sticker Pills (Desktop) */}
+            <motion.div
+              initial={{ opacity: 0, x: -16, rotate: -6 }}
+              animate={{ opacity: 1, x: 0, rotate: -6 }}
+              transition={{ duration: 0.5, delay: 0.25 }}
+              className="hidden lg:inline-flex items-center gap-2 temu-sticker px-3.5 py-1.5 text-xs font-bold text-[#264A3D] absolute -left-8 top-14"
+            >
+              <span className="h-2 w-2 rounded-full bg-[#264A3D] animate-pulse" />
+              Jogja · Bandung · Makassar
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, x: 16, rotate: 5 }}
+              animate={{ opacity: 1, x: 0, rotate: 5 }}
+              transition={{ duration: 0.5, delay: 0.3 }}
+              className="hidden lg:inline-flex items-center gap-1.5 temu-sticker px-3.5 py-1.5 text-xs font-bold text-[#C96B45] absolute -right-6 top-16"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> 30 Game Mabar Gratis
+            </motion.div>
+
+            {/* Cute Mascot Pill Tag */}
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+              className="inline-flex items-center gap-2.5 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 pl-1.5 pr-4 py-1 text-xs font-semibold text-[#6A6357] shadow-xs"
+            >
+              <img
+                src="/illustrations/temu-mascot.jpg"
+                alt="Si Temu maskot lucu TEMU"
+                className="h-7 w-7 rounded-full object-cover border border-[#24231F]/10"
+              />
+              <span>Tempat nongkrong virtual Gen Z Indonesia · Bukan aplikasi dating</span>
+            </motion.div>
+
+            <motion.h1
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.06 }}
+              className="mt-6 text-5xl sm:text-7xl font-extrabold tracking-[-0.038em] leading-[1.01] text-[#24231F]"
+            >
+              Teman Jauh,
+              <br />
+              <span className="font-editorial italic font-normal text-[#C96B45] tracking-normal text-[1.14em]">
+                Serasa Dekat.
+              </span>
+            </motion.h1>
+
+            <motion.p
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.12 }}
+              className="mt-5 text-base sm:text-lg text-[#6A6357] max-w-xl mx-auto leading-relaxed"
+            >
+              Ngobrol bareng, main game, dan temukan teman baru dari seluruh Indonesia. Di TEMU, jarak bukan lagi
+              alasan buat sepi.
+            </motion.p>
+
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.18 }}
+              className="mt-8 flex flex-wrap items-center justify-center gap-3"
+            >
+              <button
+                onClick={handleEnter}
+                className="temu-btn-primary rounded-full px-7 py-3.5 text-sm font-bold inline-flex items-center gap-2"
+              >
+                <span>Masuk ke TEMU</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => {
+                  playSfx('pop', 0.7);
+                  setRoute('rooms');
+                }}
+                className="temu-btn-secondary rounded-full px-6 py-3.5 text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <Mic className="h-4 w-4 text-[#C96B45]" />
+                <span>Jelajahi Room</span>
+              </button>
+            </motion.div>
+
+            <p className="mt-4 text-xs font-semibold tracking-wide text-[#264A3D]/80">
+              Temu Teman. Temu Cerita. Temu Serunya.
+            </p>
+          </div>
+
+          {/* Full-breath Gouache Hero Stage */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.2 }}
+            className="mt-10 sm:mt-14"
+          >
+            <HeroNusantaraIllustration />
+          </motion.div>
+        </section>
+
+        {/* GEN-Z NUSANTARA VIBE MARQUEE TICKER */}
+        <div className="border-y border-[#24231F]/8 bg-[#FFFDF9] py-3.5 overflow-hidden select-none" aria-hidden="true">
+          <div className="temu-marquee gap-3">
+            {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, i) => (
+              <span
+                key={`${item}-${i}`}
+                className="inline-flex items-center gap-2 rounded-full bg-[#FFF7E8] border border-[#24231F]/8 px-4 py-1.5 text-xs font-bold text-[#24231F] whitespace-nowrap"
+              >
+                <span className={`h-2 w-2 rounded-full ${i % 3 === 0 ? 'bg-[#C96B45]' : i % 3 === 1 ? 'bg-[#264A3D]' : 'bg-[#D9962B]'}`} />
+                {item}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* INTERACTIVE GEN-Z "BENTO-PLUS" VIBE CHECK PLAYGROUND */}
+        <section id="vibe-check" aria-labelledby="vibe-heading" className="py-16 sm:py-24 px-4 sm:px-8">
+          <div className="mx-auto max-w-6xl">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#C96B45]">
+                  {timeVibe.badge} · {formatLocalClock(now)}
+                </span>
+                <h2 id="vibe-heading" className="mt-1.5 text-3xl sm:text-4xl font-extrabold tracking-tight">
+                  {timeVibe.shortPeriod} ini lagi pengen{' '}
+                  <span className="font-editorial italic font-normal text-[#264A3D]">suasana gimana?</span>
+                </h2>
+              </div>
+
+              {/* Interactive Mood Pills */}
+              <div className="flex flex-wrap gap-2">
+                {VIBE_OPTIONS.map((v) => {
+                  const active = selectedVibe === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      onClick={() => {
+                        playSfx('pop', 0.7);
+                        setSelectedVibe(v.id);
+                      }}
+                      className={`rounded-full px-4 py-2 text-xs font-bold border-2 transition ${
+                        active
+                          ? 'bg-[#24231F] text-[#FFFDF9] border-[#24231F] scale-[1.03]'
+                          : `${v.chipBg} hover:scale-[1.02]`
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Asymmetric Bento-Plus Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Mascot Card ("Si Temu") */}
+              <div className="lg:col-span-4 rounded-[28px] bg-[#FFFBEF] border-2 border-[#F2DC9B] p-6 flex flex-col justify-between">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="rounded-full bg-[#D9962B] text-[#FFFDF9] px-3 py-0.5 text-[10px] font-extrabold">
+                    SI TEMU REKOMENDASI
+                  </span>
+                  <span className="text-[11px] font-bold text-[#6A6357]">{activeVibe.label}</span>
+                </div>
+
+                <div className="my-4 flex justify-center">
+                  <img
+                    src="/illustrations/temu-mascot.jpg"
+                    alt="Si Temu maskot lentera rotan memakai headphone sambil memegang controller dan cangkir kopi"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-40 h-40 object-contain rounded-3xl mix-blend-multiply animate-float-slow"
+                  />
+                </div>
+
+                <div className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/8 p-4">
+                  <p className="text-xs font-bold text-[#24231F] leading-relaxed">
+                    “{mascotTick % 2 === 0 ? activeVibe.mascotQuote : liveTimeQuote.text}”
+                  </p>
+                  {vibeRoom && (
+                    <button
+                      onClick={() => openVoiceRoom(vibeRoom)}
+                      className="mt-3 w-full rounded-full bg-[#264A3D] hover:bg-[#1E3B30] text-[#FFFDF9] py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Headphones className="h-3.5 w-3.5" /> Gabung {vibeRoom.category}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Matching 3 Interactive Game Cards */}
+              <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {vibeGames.map((game) => {
+                  const frameCls =
+                    game.accent === 'terracotta'
+                      ? 'bg-[#FFF5EF] border-[#F0C8B5]'
+                      : game.accent === 'forest'
+                      ? 'bg-[#F2F8F4] border-[#BBD9C6]'
+                      : game.accent === 'yellow'
+                      ? 'bg-[#FFFBEF] border-[#F2DC9B]'
+                      : 'bg-[#FFF4F6] border-[#F1C5CE]';
+                  const btnCls =
+                    game.accent === 'terracotta'
+                      ? 'bg-[#C96B45]'
+                      : game.accent === 'forest'
+                      ? 'bg-[#264A3D]'
+                      : game.accent === 'yellow'
+                      ? 'bg-[#D9962B]'
+                      : 'bg-[#C75D77]';
+                  return (
+                    <div
+                      key={game.id}
+                      onClick={() => {
+                        playSfx('open', 0.85);
+                        openGame(game.id);
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => e.key === 'Enter' && openGame(game.id)}
+                      className={`group rounded-[26px] border-2 p-3 flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-lg ${frameCls}`}
+                    >
+                      <GameIllustration gameId={game.id} accent={game.accent} />
+                      <div className="pt-3 pb-1 px-1">
+                        <span className="text-[10px] font-bold text-[#6A6357]">{game.category}</span>
+                        <h3 className="text-base font-extrabold text-[#24231F] mt-0.5">{game.title}</h3>
+                        <p className="text-[11px] text-[#6A6357] mt-0.5 line-clamp-2">{game.tagline}</p>
+                        <div className="mt-3 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-[#6A6357]">{game.durationLabel}</span>
+                          <span
+                            className={`flex h-8 w-8 items-center justify-center rounded-full text-[#FFFDF9] group-hover:scale-110 transition ${btnCls}`}
+                          >
+                            <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Wide Bottom Bento Status Bar inside right column */}
+                <div className="sm:col-span-3 rounded-[24px] bg-[#264A3D] bg-batik-forest text-[#FFFDF9] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <VoiceWaveAnimation active color="#F4C66A" />
+                    <div>
+                      <div className="text-sm font-extrabold">Backsound Lo-Fi &amp; Efek Suara Studio di Setiap Game</div>
+                      <div className="text-xs text-[#FFFDF9]/75">
+                        Ringan di HP Android/iOS, suara tanpa delay, aman dengan kontrol privasi 13+.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setRoute('games')}
+                    className="rounded-full bg-[#F4C66A] hover:bg-[#FFFDF9] text-[#24231F] px-5 py-2 text-xs font-extrabold transition"
+                  >
+                    Lihat 30 Game →
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* STORYTELLING VOICE HANGOUT BAND + FEATURED ROOMS */}
+        <section id="featured-rooms" aria-labelledby="rooms-heading" className="py-18 sm:py-24 px-4 sm:px-8 border-t border-[#24231F]/6 bg-[#FFFDF9]/75">
+          <div className="mx-auto max-w-6xl">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center mb-14">
+              <div className="lg:col-span-6">
+                <div className="relative rounded-[2rem] bg-[#FFF7E8] border border-[#24231F]/8 p-3 shadow-[0_22px_54px_-28px_rgba(58,42,24,0.2)]">
+                  <img
+                    src="/illustrations/voice-angkringan.jpg"
+                    alt="Ilustrasi meja angkringan virtual dengan lampu rotan hangat, mikrofon retro, headphone, dan wedang jahe"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-auto rounded-[1.5rem] block mix-blend-multiply"
+                  />
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 space-y-5">
+                <span className="inline-block text-xs font-bold uppercase tracking-[0.14em] text-[#C96B45]">
+                  Voice Rooms · Nongkrong Hangat
+                </span>
+                <h2 id="rooms-heading" className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.12]">
+                  Suasana angkringan malam,{' '}
+                  <span className="font-editorial italic font-normal text-[#264A3D]">tanpa perlu keluar rumah.</span>
+                </h2>
+                <p className="text-sm sm:text-base text-[#6A6357] leading-relaxed">
+                  Pilih ruang yang pas dengan mood malam ini — dari <em>Angkringan Malam</em>, <em>Mabar Santuy</em>,{' '}
+                  <em>Ruang Produktif</em>, sampai <em>Private Room</em> berkode khusus geng bestie-mu. Mikrofon selalu
+                  mati saat masuk sampai kamu sendiri yang mengizinkan.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {['Kapasitas 4–20 orang', 'Privasi Mic Eksplisit', 'Mode Listen-Only', 'Host Moderation'].map(
+                    (pill) => (
+                      <span
+                        key={pill}
+                        className="rounded-full bg-[#FFF7E8] border border-[#24231F]/10 px-3.5 py-1.5 text-xs font-semibold text-[#24231F]"
+                      >
+                        {pill}
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-end justify-between gap-4 mb-6">
+              <div>
+                <h3 className="text-xl font-bold">Room yang Sedang Hangat</h3>
+                <p className="text-xs text-[#6A6357] mt-0.5">Langsung gabung dengerin dulu atau ikut ngobrol.</p>
+              </div>
+              <button
+                onClick={() => setRoute('rooms')}
+                className="text-xs font-bold text-[#264A3D] hover:text-[#C96B45] inline-flex items-center gap-1 transition"
+              >
+                Lihat semua room <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {featuredRooms.map((room) => (
+                <article key={room.id} className="temu-card temu-card-interactive p-5 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-[#C96B45]">{room.category}</span>
+                      <span className="inline-flex items-center gap-1.5 text-[#264A3D] font-bold">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#264A3D] animate-pulse" />
+                        {room.participants.length}/{room.capacity}
+                      </span>
+                    </div>
+                    <h4 className="mt-2.5 text-[15px] font-bold leading-snug text-[#24231F]">{room.name}</h4>
+                    <p className="mt-1.5 text-xs text-[#6A6357] line-clamp-2 leading-relaxed">{room.description}</p>
+                  </div>
+
+                  <div className="mt-5 pt-3.5 border-t border-[#24231F]/6 flex items-center justify-between">
+                    <div className="flex -space-x-2">
+                      {room.participants.slice(0, 3).map((p) => (
+                        <TemuAvatar
+                          key={p.userId}
+                          seed={p.avatarSeed}
+                          color={p.avatarColor}
+                          name={p.displayName}
+                          size={28}
+                          speaking={p.isSpeaking}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      onClick={() => openVoiceRoom(room)}
+                      className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-3.5 py-1.5 text-xs font-bold text-[#24231F] hover:bg-[#264A3D] hover:text-[#FFFDF9] transition"
+                    >
+                      Gabung
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* TRENDING GAMES IN ANGIE-STYLE PASTEL FRAMES */}
+        <section id="trending-games" aria-labelledby="games-heading" className="py-18 sm:py-24 px-4 sm:px-8">
+          <div className="mx-auto max-w-6xl">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+              <div className="max-w-xl">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#264A3D]">
+                  30 Game Interaktif Nusantara
+                </span>
+                <h2 id="games-heading" className="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight">
+                  Main bareng yang{' '}
+                  <span className="font-editorial italic font-normal text-[#C96B45]">bikin lupa waktu.</span>
+                </h2>
+              </div>
+              <button
+                onClick={() => setRoute('games')}
+                className="temu-btn-secondary rounded-full px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                Buka semua 30 game <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {featuredGames.map((game) => {
+                const frameCls =
+                  game.accent === 'terracotta'
+                    ? 'bg-[#FFF5EF] border-[#F0C8B5] hover:border-[#C96B45]'
+                    : game.accent === 'forest'
+                    ? 'bg-[#F2F8F4] border-[#BBD9C6] hover:border-[#264A3D]'
+                    : game.accent === 'yellow'
+                    ? 'bg-[#FFFBEF] border-[#F2DC9B] hover:border-[#D9A73D]'
+                    : 'bg-[#FFF4F6] border-[#F1C5CE] hover:border-[#C75D77]';
+                const btnCls =
+                  game.accent === 'terracotta'
+                    ? 'bg-[#C96B45]'
+                    : game.accent === 'forest'
+                    ? 'bg-[#264A3D]'
+                    : game.accent === 'yellow'
+                    ? 'bg-[#D9962B]'
+                    : 'bg-[#C75D77]';
+                return (
+                  <article
+                    key={game.id}
+                    onClick={() => {
+                      playSfx('open', 0.85);
+                      openGame(game.id);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === 'Enter' && openGame(game.id)}
+                    className={`group rounded-[26px] border-2 p-3 flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_40px_-20px_rgba(58,42,24,0.26)] shadow-[0_8px_22px_-16px_rgba(58,42,24,0.14)] ${frameCls}`}
+                  >
+                    <div className="relative">
+                      <GameIllustration gameId={game.id} accent={game.accent} />
+                      <span
+                        className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold text-[#FFFDF9] shadow-xs ${btnCls}`}
+                      >
+                        {game.badge}
+                      </span>
+                    </div>
+
+                    <div className="pt-3.5 pb-1 px-1.5">
+                      <h3 className="text-lg font-extrabold text-[#24231F] group-hover:text-[#C96B45] transition">
+                        {game.title}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[#6A6357] line-clamp-1">{game.tagline}</p>
+
+                      <div className="mt-3.5 flex items-center justify-between">
+                        <div className="flex items-center gap-3 text-[11px] font-medium text-[#6A6357]">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5" /> {game.durationLabel}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Users className="h-3.5 w-3.5" /> {game.minPlayers}–{game.maxPlayers}
+                          </span>
+                        </div>
+                        <span
+                          className={`flex h-9 w-9 items-center justify-center rounded-full text-[#FFFDF9] shadow-sm transition-transform group-hover:scale-110 ${btnCls}`}
+                        >
+                          <Play className="h-4 w-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* TEMUKAN TEMAN — POLAROID SCRAPBOOK BAND */}
+        <section id="temukan-teman" aria-labelledby="teman-heading" className="py-16 sm:py-24 px-4 sm:px-8">
+          <div className="mx-auto max-w-6xl rounded-[2.5rem] bg-[#264A3D] bg-batik-forest text-[#FFFDF9] px-6 py-14 sm:px-12 sm:py-16 shadow-[0_28px_60px_-28px_rgba(38,74,61,0.45)]">
+            <div className="max-w-xl">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#F4C66A]">
+                Temukan Teman Sepemikiran
+              </span>
+              <h2 id="teman-heading" className="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+                Dari Jogja sampai Makassar,{' '}
+                <span className="font-editorial italic font-normal text-[#F4C66A]">satu meja cerita.</span>
+              </h2>
+              <p className="mt-3 text-sm text-[#FFFDF9]/80 leading-relaxed">
+                Cari teman main berdasarkan hobi, jurusan kuliah, atau kota asal. Tanpa fitur swipe-to-date — murni
+                pertemanan hangat.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {COMMUNITY_USERS.slice(0, 4).map((person, idx) => {
+                const tilts = ['-1.2deg', '1deg', '-0.8deg', '1.3deg'];
+                return (
+                  <div
+                    key={person.id}
+                    style={{ transform: `rotate(${tilts[idx % tilts.length]})` }}
+                    className="relative temu-polaroid text-[#24231F] p-5 flex flex-col justify-between"
+                  >
+                    <div className="washi-tape" aria-hidden="true" />
+                    <div>
+                      <div className="flex items-center gap-3 mt-1">
+                        <TemuAvatar
+                          seed={person.avatarSeed}
+                          color={person.avatarColor}
+                          name={person.displayName}
+                          size={44}
+                        />
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-sm truncate">{person.displayName}</h3>
+                          <p className="text-[11px] font-medium text-[#C96B45] flex items-center gap-1">
+                            <MapPin className="h-3 w-3" /> {person.city}
+                          </p>
+                        </div>
+                      </div>
+                      <p className="mt-3.5 text-xs text-[#6A6357] leading-relaxed line-clamp-3">{person.bio}</p>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {person.interests.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full bg-[#FFF7E8] px-2.5 py-0.5 text-[10px] font-semibold text-[#6A6357]"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => (user ? setRoute('explore') : setShowAuthModal(true))}
+                      className="mt-4 w-full rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 py-2 text-xs font-bold transition"
+                    >
+                      Sapa di Explore
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* COMMUNITY EVENTS, HOW IT WORKS & TESTIMONIALS */}
+        <section id="events" className="py-12 sm:py-20 px-4 sm:px-8">
+          <div className="mx-auto max-w-6xl space-y-16">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#C96B45]">Agenda Mingguan</span>
+              <h2 className="mt-1.5 text-3xl font-extrabold tracking-tight mb-7">Community Events</h2>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {COMMUNITY_EVENTS.map((ev) => (
+                  <article key={ev.id} className="temu-card temu-card-interactive p-6 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-3 py-0.5 font-bold">{ev.tag}</span>
+                        <span className="text-[#6A6357] font-medium inline-flex items-center gap-1">
+                          <Calendar className="h-3.5 w-3.5" /> {ev.schedule}
+                        </span>
+                      </div>
+                      <h3 className="mt-4 text-lg font-bold leading-snug">{ev.title}</h3>
+                      <p className="mt-1 text-xs text-[#6A6357]">Bersama {ev.host}</p>
+                    </div>
+                    <div className="mt-6 pt-3.5 border-t border-[#24231F]/6 flex items-center justify-between text-xs">
+                      <span className="text-[#6A6357] inline-flex items-center gap-1.5 font-medium">
+                        <Users className="h-3.5 w-3.5 text-[#264A3D]" /> {ev.participants} bergabung
+                      </span>
+                      <button
+                        onClick={() => openGame(ev.gameId as never)}
+                        className="font-bold text-[#C96B45] hover:underline"
+                      >
+                        Coba gamenya →
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+
+            {/* TESTIMONIALS */}
+            <div>
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#6A6357]">
+                Cerita Komunitas (Placeholder)
+              </span>
+              <h2 className="mt-1.5 text-3xl font-extrabold tracking-tight mb-7">Kata Anak Muda Nusantara</h2>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {TESTIMONIALS.map((t) => (
+                  <blockquote key={t.name} className="temu-card p-6 flex flex-col justify-between">
+                    <p className="text-sm text-[#24231F] leading-relaxed">“{t.quote}”</p>
+                    <footer className="mt-6 pt-3.5 border-t border-[#24231F]/6 flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-bold">{t.name}</div>
+                        <div className="text-xs text-[#6A6357]">{t.city}</div>
+                      </div>
+                      <span className="rounded-full bg-[#FFF7E8] px-3 py-1 text-[11px] font-semibold text-[#6A6357]">
+                        {t.tag}
+                      </span>
+                    </footer>
+                  </blockquote>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SEO-RICH FAQ ACCORDION SECTION */}
+        <section id="faq" aria-labelledby="faq-heading" className="py-14 sm:py-20 px-4 sm:px-8">
+          <div className="mx-auto max-w-3xl">
+            <div className="text-center mb-8">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#264A3D]">Pertanyaan Umum</span>
+              <h2 id="faq-heading" className="mt-1.5 text-3xl font-extrabold tracking-tight">
+                Penasaran soal TEMU?
+              </h2>
+            </div>
+
+            <div className="space-y-3">
+              {FAQ_ITEMS.map((item, idx) => {
+                const isOpen = openFaqIdx === idx;
+                return (
+                  <div key={item.q} className="temu-card overflow-hidden">
+                    <button
+                      onClick={() => {
+                        playSfx('click', 0.5);
+                        setOpenFaqIdx(isOpen ? null : idx);
+                      }}
+                      aria-expanded={isOpen}
+                      className="w-full px-5 py-4 text-left flex items-center justify-between gap-4"
+                    >
+                      <span className="text-sm font-bold text-[#24231F]">{item.q}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-[#C96B45] transition-transform duration-200 ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="px-5 pb-4 text-xs sm:text-sm text-[#6A6357] leading-relaxed border-t border-[#24231F]/6 pt-3">
+                        {item.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* WARM CLOSING CTA WITH SI TEMU MASCOT */}
+        <section className="py-12 sm:py-20 px-4 sm:px-8">
+          <div className="mx-auto max-w-4xl rounded-[2.5rem] bg-[#FBECE4] border-2 border-[#F0C8B5] px-7 py-12 sm:px-14 text-center">
+            <img
+              src="/illustrations/temu-mascot.jpg"
+              alt="Si Temu mengajak nongkrong bareng di TEMU"
+              loading="lazy"
+              decoding="async"
+              className="w-24 h-24 mx-auto rounded-3xl mix-blend-multiply animate-float-slow mb-3"
+            />
+            <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight text-[#24231F]">
+              {timeVibe.closingHeadline}
+              <br />
+              <span className="font-editorial italic font-normal text-[#C96B45]">Di TEMU aja.</span>
+            </h2>
+            <p className="mt-4 text-sm sm:text-base text-[#6A6357] max-w-lg mx-auto leading-relaxed">
+              Temu Teman. Temu Cerita. Temu Serunya. Ruang bermain &amp; ngobrol sehat usia 13+ dari seluruh Indonesia.
+            </p>
+            <div className="mt-7 flex flex-wrap justify-center gap-3">
+              <button onClick={handleEnter} className="temu-btn-primary rounded-full px-8 py-3.5 text-sm font-bold">
+                Masuk ke TEMU
+              </button>
+              <button
+                onClick={() => setShowGuidelines(true)}
+                className="temu-btn-secondary rounded-full px-6 py-3.5 text-sm font-semibold inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="h-4 w-4 text-[#264A3D]" /> Pedoman Keamanan
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* MINIMAL WARM FOOTER */}
+      <footer className="border-t border-[#24231F]/8 bg-[#FFF7E8] py-12 px-4 sm:px-8">
+        <div className="mx-auto max-w-6xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div>
+            <TemuLogo />
+            <p className="mt-2.5 text-xs text-[#6A6357] max-w-sm leading-relaxed">
+              Tempat nongkrong virtual orang Indonesia. Teman jauh, serasa dekat. Bukan aplikasi dating — dirancang
+              aman untuk usia 13+.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-6 text-xs font-semibold text-[#6A6357]">
+            <button onClick={() => setRoute('rooms')} className="hover:text-[#24231F]">
+              Voice Rooms
+            </button>
+            <button onClick={() => setRoute('games')} className="hover:text-[#24231F]">
+              30 Games
+            </button>
+            <button onClick={() => setRoute('explore')} className="hover:text-[#24231F]">
+              Explore
+            </button>
+            <button onClick={() => setShowGuidelines(true)} className="hover:text-[#24231F]">
+              Pedoman Komunitas
+            </button>
+            <button onClick={() => setRoute('admin')} className="hover:text-[#C96B45]">
+              Panel Pengelola
+            </button>
+          </div>
+          <p className="text-xs text-[#6A6357]">© {new Date().getFullYear()} TEMU Indonesia</p>
+        </div>
+      </footer>
+    </div>
+  );
+}

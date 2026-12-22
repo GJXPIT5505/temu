@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AuthoritativeGameEngine } from './gameEngine.ts';
+import { RateLimiter } from './rateLimiter.ts';
+import { createTemuServer } from './index.ts';
+import { pickFreshDeck } from '../src/games/gameUtils.ts';
+
+async function runChecks() {
+  console.log('Running TEMU authoritative server self-checks...');
+
+  // 1. Rate limiter, spam protection & memory pruning
+  const rl = new RateLimiter();
+  assert.equal(rl.checkChatSpam('u1', 'halo teman').allowed, true);
+  assert.equal(rl.checkChatSpam('u1', 'halo teman').allowed, false, 'Duplicate rapid message must be blocked');
+  assert.equal(rl.checkChatSpam('u1', '').allowed, false, 'Empty message must be rejected');
+  assert.equal(rl.prune(-1) >= 1, true, 'Prune must clear idle buckets to prevent memory leaks');
+  assert.equal(rl.size(), 0);
+
+  // 2. Authoritative Impostor Nusantara + Host Migration
+  const engine = new AuthoritativeGameEngine();
+  const s = engine.createSession('impostor-nusantara', {
+    userId: 'p1',
+    displayName: 'Nadia',
+    avatarSeed: 'nadia',
+    avatarColor: '#C96B45',
+  });
+  engine.joinSession(s.code, { userId: 'p2', displayName: 'Bagas', avatarSeed: 'bagas', avatarColor: '#264A3D' });
+  engine.joinSession(s.code, { userId: 'p3', displayName: 'Daffa', avatarSeed: 'daffa', avatarColor: '#F4C66A' });
+
+  const startRes = engine.startSession(s.sessionId, 'p1');
+  assert.ok(startRes.session, 'Host should start session');
+  const sec1 = engine.getSecretForPlayer(s.sessionId, 'p1');
+  const sec2 = engine.getSecretForPlayer(s.sessionId, 'p2');
+  const sec3 = engine.getSecretForPlayer(s.sessionId, 'p3');
+  const impostors = [sec1, sec2, sec3].filter((x) => x.role === 'impostor');
+  assert.equal(impostors.length, 1, 'Exactly one player must be impostor');
+
+  // Host migration check
+  const left = engine.leaveSession(s.sessionId, 'p1');
+  assert.equal(left.session?.hostId, 'p2', 'Host must migrate to next player');
+
+  // 3. Authoritative Quiz sessionLength (short/medium/long), shuffled deck & duplicate rejection
+  const qShort = engine.createSession(
+    'quiz-nusantara',
+    { userId: 'q1', displayName: 'Raka', avatarSeed: 'raka', avatarColor: '#C96B45' },
+    'short'
+  );
+  assert.equal(qShort.maxRounds, 5, 'Short quiz must have 5 stages');
+
+  const qLong = engine.createSession(
+    'quiz-nusantara',
+    { userId: 'q2', displayName: 'Nadia', avatarSeed: 'nadia', avatarColor: '#264A3D' },
+    'long'
+  );
+  assert.equal(qLong.maxRounds, 14, 'Long quiz must have 14 stages');
+
+  engine.startSession(qShort.sessionId, 'q1');
+  const ans = engine.handleAction(qShort.sessionId, 'q1', { type: 'answer', payload: { optionIndex: 0 } });
+  assert.ok(ans.session && !ans.error, 'First answer in round must succeed');
+  const dup = engine.handleAction(qShort.sessionId, 'q1', { type: 'answer', payload: { optionIndex: 0 } });
+  assert.ok(dup.error, 'Duplicate answer in same round must be rejected');
+
+  // Verify persistent Shoe/Bag shuffler serves 0-overlap items across 3 consecutive full games!
+  const samplePool = Array.from({ length: 24 }, (_, i) => `item-${i}`);
+  const run1 = pickFreshDeck('test-shoe-3x', samplePool, 8);
+  const run2 = pickFreshDeck('test-shoe-3x', samplePool, 8);
+  const run3 = pickFreshDeck('test-shoe-3x', samplePool, 8);
+  const all24 = new Set([...run1, ...run2, ...run3]);
+  assert.equal(all24.size, 24, '3 consecutive 8-item games from 24-item pool must have 0 repeats!');
+
+  // Verify MP server replay gives a fresh different word pair
+  const impSession = engine.createSession('impostor-nusantara', {
+    userId: 'i1',
+    displayName: 'A',
+    avatarSeed: 'a',
+    avatarColor: '#C96B45',
+  });
+  engine.startSession(impSession.sessionId, 'i1');
+  const firstWord = engine.getSecretForPlayer(impSession.sessionId, 'i1').word;
+  engine.startSession(impSession.sessionId, 'i1');
+  const secondWord = engine.getSecretForPlayer(impSession.sessionId, 'i1').word;
+  assert.notEqual(firstWord, secondWord, 'MP Impostor replay must serve a different secret word');
+
+  // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
+  const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
+  const { httpServer } = createTemuServer({ moderationFilePath: tmpModerationFile });
+  await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+  const addr = httpServer.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 3001;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const createRes = await fetch(`${base}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Private Bestie Jogja',
+        category: 'Bestie Room',
+        capacity: 4,
+        isPrivate: true,
+        host: { userId: 'host-1', username: 'nadia', displayName: 'Nadia' },
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { room } = (await createRes.json()) as { room: { id: string; code: string } };
+
+    // Public list must not expose private room
+    const listRes = await fetch(`${base}/api/rooms?visibility=public`);
+    const listData = (await listRes.json()) as { rooms: { id: string }[] };
+    assert.equal(listData.rooms.some((r) => r.id === room.id), false, 'Private room must not appear in public list');
+
+    // Wrong code fails
+    const badCode = await fetch(`${base}/api/rooms/join-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'WRONG1', userId: 'guest-2' }),
+    });
+    assert.equal(badCode.status, 404);
+
+    // Correct code succeeds
+    const goodCode = await fetch(`${base}/api/rooms/join-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: room.code, userId: 'guest-2' }),
+    });
+    assert.equal(goodCode.status, 200);
+
+    // LiveKit token endpoint honestly reports setup required when env is unset
+    const lkRes = await fetch(`${base}/api/livekit/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: room.id, roomCode: room.code, userId: 'host-1', displayName: 'Nadia' }),
+    });
+    const lkData = (await lkRes.json()) as { configured: boolean };
+    assert.equal(lkData.configured, false, 'Must honestly report LiveKit setup required when credentials absent');
+
+    // 5. Persistent Report + Admin Moderation + Global Ban Enforcement
+    const repRes = await fetch(`${base}/api/reports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reporterId: 'host-1',
+        reporterName: 'Nadia',
+        targetUserId: 'bad-user-99',
+        targetDisplayName: 'Akun Toxic',
+        reason: 'Ujaran kebencian',
+        details: 'Mengganggu peserta di room',
+      }),
+    });
+    assert.equal(repRes.status, 201);
+    assert.equal(fs.existsSync(tmpModerationFile), true, 'Moderation report must persist to disk');
+
+    // Admin endpoint rejects wrong key
+    const unauth = await fetch(`${base}/api/admin/overview`, { headers: { 'x-admin-key': 'SALAH' } });
+    assert.equal(unauth.status, 401);
+
+    // Admin endpoint accepts valid key & shows flagged account
+    const adminKey = process.env.ADMIN_KEY?.trim() || 'TEMU-ADMIN-2026';
+    const ovRes = await fetch(`${base}/api/admin/overview`, { headers: { 'x-admin-key': adminKey } });
+    assert.equal(ovRes.status, 200);
+    const ov = (await ovRes.json()) as { flaggedAccounts: { userId: string }[] };
+    assert.equal(ov.flaggedAccounts.some((a) => a.userId === 'bad-user-99'), true);
+
+    // Admin bans bad-user-99 globally -> blocked from creating rooms & joining rooms!
+    const banRes = await fetch(`${base}/api/admin/ban`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+      body: JSON.stringify({ userId: 'bad-user-99', displayName: 'Akun Toxic', reason: 'Pelanggaran berulang' }),
+    });
+    assert.equal(banRes.status, 200);
+
+    const blockedCreate = await fetch(`${base}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Room Ilegal',
+        category: 'Ngobrol Random',
+        capacity: 4,
+        host: { userId: 'bad-user-99', username: 'toxic', displayName: 'Akun Toxic' },
+      }),
+    });
+    assert.equal(blockedCreate.status, 403, 'Globally banned account must be blocked from creating rooms');
+
+    // Unban restores access
+    const unbanRes = await fetch(`${base}/api/admin/unban`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+      body: JSON.stringify({ userId: 'bad-user-99' }),
+    });
+    assert.equal(unbanRes.status, 200);
+  } finally {
+    httpServer.close();
+    if (fs.existsSync(tmpModerationFile)) fs.unlinkSync(tmpModerationFile);
+  }
+
+  console.log('All TEMU authoritative server checks PASSED!');
+}
+
+runChecks().catch((err) => {
+  console.error('Self-check failed:', err);
+  process.exit(1);
+});

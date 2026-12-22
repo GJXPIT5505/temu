@@ -1,0 +1,893 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Search,
+  Clock,
+  ArrowLeft,
+  Play,
+  RotateCcw,
+  Trophy,
+  KeyRound,
+  Plus,
+  Crown,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Music2,
+  Mic,
+  Users,
+  X,
+} from 'lucide-react';
+import { GAME_CATEGORIES, GAMES_CATALOG, getGameMeta } from '../../shared/gamesCatalog';
+import type { AuthoritativeGameSession, GameCategory, GameId, GameMeta, SessionLength } from '../../shared/types';
+import { SESSION_LENGTH_META } from '../games/gameUtils';
+import { useTemu } from '../context/TemuContext';
+import { getSocket } from '../lib/realtime';
+import {
+  BalapBecakGame,
+  BalapKelerengGame,
+  MemoryCardGame,
+  SuitOnlineGame,
+  TangkapCilokGame,
+  TapSecepatnyaGame,
+  type GameComponentProps,
+} from '../games/ArcadeGames';
+import {
+  GambarDanTebakGame,
+  ImpostorNusantaraGame,
+  QuizNusantaraGame,
+  SambungKataGame,
+} from '../games/PartyAndCanvasGames';
+import { renderSocialOrDeckGame } from '../games/SocialAndDeckGames';
+import { GameIllustration } from '../components/GameIllustrations';
+import { BGM_TRACKS, gameAudio, getBgmForGame, playSfx, type BgmTrackId } from '../games/soundSynth';
+
+// Angie-inspired pastel outer card frame + circular play button accents harmonized with TEMU palette
+const CARD_THEME: Record<
+  GameMeta['accent'],
+  {
+    frame: string;
+    playBtn: string;
+    tagBg: string;
+  }
+> = {
+  terracotta: {
+    frame: 'bg-[#FFF5EF] border-[#F0C8B5] hover:border-[#C96B45]',
+    playBtn: 'bg-[#C96B45] hover:bg-[#B25936] text-[#FFFDF9]',
+    tagBg: 'bg-[#C96B45] text-[#FFFDF9]',
+  },
+  yellow: {
+    frame: 'bg-[#FFFBEF] border-[#F2DC9B] hover:border-[#D9A73D]',
+    playBtn: 'bg-[#D9962B] hover:bg-[#BE7F1C] text-[#FFFDF9]',
+    tagBg: 'bg-[#D9962B] text-[#FFFDF9]',
+  },
+  forest: {
+    frame: 'bg-[#F2F8F4] border-[#BBD9C6] hover:border-[#264A3D]',
+    playBtn: 'bg-[#264A3D] hover:bg-[#1C3A2F] text-[#FFFDF9]',
+    tagBg: 'bg-[#264A3D] text-[#FFFDF9]',
+  },
+  pink: {
+    frame: 'bg-[#FFF4F6] border-[#F1C5CE] hover:border-[#C75D77]',
+    playBtn: 'bg-[#C75D77] hover:bg-[#AE4A63] text-[#FFFDF9]',
+    tagBg: 'bg-[#C75D77] text-[#FFFDF9]',
+  },
+};
+
+const POPULAR_RIBBONS: Partial<Record<GameId, { text: string; bg: string }>> = {
+  'impostor-nusantara': { text: '#1 TERPOPULER', bg: 'bg-[#C96B45]' },
+  'gambar-dan-tebak': { text: '#2 TERPOPULER', bg: 'bg-[#264A3D]' },
+  'tangkap-cilok': { text: '#3 TERPOPULER', bg: 'bg-[#D9962B]' },
+  'tebak-kata': { text: 'GRATIS MAIN', bg: 'bg-[#C75D77]' },
+  'balap-kelereng': { text: 'MULTIPLAYER', bg: 'bg-[#264A3D]' },
+  'quiz-nusantara': { text: 'FAVORIT ID', bg: 'bg-[#C96B45]' },
+};
+
+const HANGOUT_DURATIONS = [15, 30, 45, 60, 90] as const;
+
+export function GamesPage() {
+  const { activeGameId, openGame, closeGame } = useTemu();
+  const [category, setCategory] = useState<GameCategory | 'Semua'>('Semua');
+  const [search, setSearch] = useState('');
+  const [planMinutes, setPlanMinutes] = useState<number>(45);
+  const [generatedPlan, setGeneratedPlan] = useState<GameMeta[] | null>(null);
+
+  if (activeGameId) {
+    return <GameArena gameId={activeGameId} onExit={closeGame} />;
+  }
+
+  const filtered = GAMES_CATALOG.filter((g) => {
+    if (category !== 'Semua' && g.category !== category) return false;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      return (
+        g.title.toLowerCase().includes(q) ||
+        g.tagline.toLowerCase().includes(q) ||
+        g.description.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const handleBuildPlan = () => {
+    playSfx('win', 0.85);
+    const count = planMinutes <= 15 ? 2 : planMinutes <= 30 ? 3 : planMinutes <= 60 ? 4 : 5;
+    // Curate balanced hangout mix: 1 party + 1 arcade + 1 voice/chill + random
+    const picks: GameMeta[] = [];
+    const pools = [
+      GAMES_CATALOG.filter((g) => g.category === 'Party Games'),
+      GAMES_CATALOG.filter((g) => g.category === 'Mini Arcade'),
+      GAMES_CATALOG.filter((g) => g.category === 'Social & Voice Games'),
+      GAMES_CATALOG.filter((g) => g.category === 'Community & Chill'),
+    ];
+    for (let i = 0; i < count; i++) {
+      const pool = pools[i % pools.length];
+      const candidates = pool.filter((g) => !picks.some((p) => p.id === g.id));
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      if (pick) picks.push(pick);
+    }
+    setGeneratedPlan(picks);
+  };
+
+  const handleLaunchGame = (id: GameId) => {
+    playSfx('open', 0.9);
+    openGame(id);
+  };
+
+  return (
+    <div className="space-y-7">
+      {/* ANGIE-INSPIRED TOP HANGOUT PLANNER STRIP */}
+      <section className="rounded-[1.75rem] bg-[#FFFDF9] border border-[#24231F]/8 shadow-[0_14px_34px_-22px_rgba(58,42,24,0.16)] px-5 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#C96B45]">
+              <Sparkles className="h-3.5 w-3.5" /> Rencana Mabar Malam Ini
+            </span>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#24231F]">
+              Mau nongkrong berapa lama?
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {HANGOUT_DURATIONS.map((mins) => {
+              const active = planMinutes === mins;
+              return (
+                <button
+                  key={mins}
+                  onClick={() => {
+                    playSfx('pop', 0.65);
+                    setPlanMinutes(mins);
+                  }}
+                  className={`rounded-full px-4 py-2 text-xs font-bold border transition ${
+                    active
+                      ? 'bg-[#C96B45] text-[#FFFDF9] border-[#C96B45] shadow-[0_8px_18px_-8px_rgba(201,107,69,0.65)]'
+                      : 'bg-[#FFFDF9] text-[#24231F] border-[#24231F]/12 hover:bg-[#FFF7E8]'
+                  }`}
+                >
+                  {mins} mnt
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={handleBuildPlan}
+            className="temu-btn-primary rounded-full px-6 py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0"
+          >
+            <Sparkles className="h-4 w-4" />
+            Susun Rencana Mabar
+          </button>
+        </div>
+
+        {/* Generated Hangout Playlist Drawer */}
+        {generatedPlan && (
+          <div className="mt-4 pt-4 border-t border-[#24231F]/8">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-xs font-bold text-[#264A3D]">
+                Rekomendasi {generatedPlan.length} Game Seru untuk Sesi {planMinutes} Menit:
+              </div>
+              <button
+                onClick={() => setGeneratedPlan(null)}
+                className="text-xs text-[#6A6357] hover:text-[#24231F] p-1"
+                aria-label="Tutup rencana"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {generatedPlan.map((g, i) => (
+                <button
+                  key={g.id}
+                  onClick={() => handleLaunchGame(g.id)}
+                  className="flex items-center gap-3 rounded-2xl bg-[#FFF7E8] hover:bg-[#F5E9D6] border border-[#24231F]/8 p-2.5 text-left transition"
+                >
+                  <div className="w-16 shrink-0">
+                    <GameIllustration gameId={g.id} accent={g.accent} compact />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold text-[#C96B45]">Urutan #{i + 1}</span>
+                    <div className="text-xs font-bold truncate text-[#24231F]">{g.title}</div>
+                    <div className="text-[10px] text-[#6A6357]">{g.durationLabel}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* HEADER: All games (30) + Search + Category Pills */}
+      <div className="space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#24231F]">Semua Game</h1>
+            <span className="inline-flex items-center justify-center rounded-full bg-[#F5E9D6] text-[#6A6357] px-3 py-0.5 text-xs font-bold">
+              {filtered.length}
+            </span>
+          </div>
+
+          <div className="relative w-full md:w-72">
+            <Search className="h-4 w-4 text-[#6A6357] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari game favoritmu…"
+              className="w-full rounded-full bg-[#FFFDF9] border border-[#24231F]/12 pl-10 pr-4 py-2 text-xs font-medium focus:outline-none focus:border-[#C96B45]"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {(['Semua', ...GAME_CATEGORIES] as const).map((cat) => {
+            const count =
+              cat === 'Semua' ? GAMES_CATALOG.length : GAMES_CATALOG.filter((g) => g.category === cat).length;
+            const active = category === cat;
+            return (
+              <button
+                key={cat}
+                onClick={() => {
+                  playSfx('click', 0.6);
+                  setCategory(cat);
+                }}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  active
+                    ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]'
+                    : 'bg-[#FFFDF9] text-[#6A6357] border-[#24231F]/10 hover:text-[#24231F]'
+                }`}
+              >
+                {cat} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ANGIE-STYLE VISUAL-FIRST 30-GAME GRID (Pastel Framed Cards + Circular Play Button!) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-5">
+        {filtered.map((game) => {
+          const theme = CARD_THEME[game.accent];
+          const ribbon = POPULAR_RIBBONS[game.id];
+          const isVoiceFriendly =
+            game.category === 'Social & Voice Games' ||
+            game.id === 'impostor-nusantara' ||
+            game.id === 'angkringan-deep-talk' ||
+            game.id === 'karaoke-room';
+
+          return (
+            <div
+              key={game.id}
+              onClick={() => handleLaunchGame(game.id)}
+              onMouseEnter={() => playSfx('tick', 0.2)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => e.key === 'Enter' && handleLaunchGame(game.id)}
+              className={`group relative rounded-[24px] border-2 p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_40px_-20px_rgba(58,42,24,0.28)] shadow-[0_8px_22px_-16px_rgba(58,42,24,0.16)] ${theme.frame}`}
+            >
+              {/* Cute Game Scene Thumbnail */}
+              <div className="relative">
+                <GameIllustration gameId={game.id} accent={game.accent} />
+
+                {ribbon && (
+                  <span
+                    className={`absolute top-2 left-2 rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold tracking-wide text-[#FFFDF9] shadow-sm ${ribbon.bg}`}
+                  >
+                    {ribbon.text}
+                  </span>
+                )}
+              </div>
+
+              {/* Clean Minimal Title + Bottom Metadata + Circular Play Button */}
+              <div className="pt-3 pb-1 px-1 flex flex-col justify-between flex-1">
+                <h3 className="text-[15px] font-extrabold tracking-tight text-[#24231F] leading-snug line-clamp-1 group-hover:text-[#C96B45] transition">
+                  {game.title}
+                </h3>
+
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-[#6A6357]">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3 opacity-75" />
+                      {game.durationLabel}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      {isVoiceFriendly ? (
+                        <>
+                          <Mic className="h-3 w-3 opacity-75" /> Voice seru
+                        </>
+                      ) : (
+                        <>
+                          <Users className="h-3 w-3 opacity-75" /> {game.minPlayers}–{game.maxPlayers}
+                        </>
+                      )}
+                    </span>
+                  </div>
+
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-sm transition-transform duration-200 group-hover:scale-110 ${theme.playBtn}`}
+                    aria-label={`Mainkan ${game.title}`}
+                  >
+                    <Play className="h-4 w-4 fill-current ml-0.5" />
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// GAME ARENA WITH LIVE CC0 BACKSOUND (BGM) + SFX AUDIO CONTROL BAR
+// ============================================================================
+function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
+  const { user, recordGameResult } = useTemu();
+  const meta = getGameMeta(gameId)!;
+  const defaultBgm = getBgmForGame(gameId);
+
+  const [phase, setPhase] = useState<'start' | 'mp-lobby' | 'playing' | 'results'>('start');
+  const [sessionLength, setSessionLength] = useState<SessionLength>('medium');
+  const [playKey, setPlayKey] = useState(1);
+  const [finalScore, setFinalScore] = useState(0);
+  const [finalSummary, setFinalSummary] = useState('');
+  const [finalWon, setFinalWon] = useState(false);
+
+  // Audio controls state
+  const [activeTrackId, setActiveTrackId] = useState<BgmTrackId>(defaultBgm.id);
+  const [bgmMuted, setBgmMuted] = useState(() => gameAudio.getState().bgmMuted);
+  const [sfxMuted, setSfxMuted] = useState(() => gameAudio.getState().sfxMuted);
+  const [bgmVolume, setBgmVolume] = useState(() => Math.round(gameAudio.getState().bgmVolume * 100));
+
+  // Authoritative Multiplayer Socket.IO state
+  const [mpSession, setMpSession] = useState<AuthoritativeGameSession | null>(null);
+  const [mpSecret, setMpSecret] = useState<Record<string, unknown>>({});
+  const [joinCode, setJoinCode] = useState('');
+  const [mpError, setMpError] = useState<string | null>(null);
+
+  const currentUserId = user?.id ?? 'guest-local';
+  const currentUserName = user?.displayName ?? 'Pemain TEMU';
+
+  // Auto-play curated cozy CC0 Backsound when entering the game, stop cleanly on exit!
+  useEffect(() => {
+    gameAudio.startBgm(activeTrackId);
+    return () => {
+      gameAudio.stopBgmImmediate();
+    };
+  }, [activeTrackId]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    socket.emit('game:identify', { userId: currentUserId });
+
+    const onState = (s: AuthoritativeGameSession) => {
+      setMpSession(s);
+      if (s.status === 'playing') setPhase('playing');
+      if (s.status === 'results') {
+        const sorted = [...s.players].sort((a, b) => b.score - a.score);
+        const me = s.players.find((p) => p.userId === currentUserId);
+        const won = sorted[0]?.userId === currentUserId;
+        setFinalScore(me?.score ?? 0);
+        setFinalWon(won);
+        setFinalSummary(
+          `Sesi Multiplayer selesai! Juara #1: ${sorted[0]?.displayName ?? '-'} (${sorted[0]?.score ?? 0} poin).`
+        );
+        playSfx('win', 0.9);
+        recordGameResult(won);
+        setPhase('results');
+      }
+    };
+    const onSecret = (sec: Record<string, unknown>) => setMpSecret(sec);
+
+    socket.on('game:state', onState);
+    socket.on('game:secret', onSecret);
+    return () => {
+      socket.off('game:state', onState);
+      socket.off('game:secret', onSecret);
+    };
+  }, [currentUserId, recordGameResult]);
+
+  const leaveMpIfAny = () => {
+    if (mpSession) {
+      getSocket().emit('game:leave', { sessionId: mpSession.sessionId });
+      setMpSession(null);
+      setMpSecret({});
+    }
+  };
+
+  const handleExit = () => {
+    playSfx('back', 0.7);
+    gameAudio.stopBgmImmediate();
+    leaveMpIfAny();
+    onExit();
+  };
+
+  const handleToggleBgm = () => {
+    const next = !bgmMuted;
+    setBgmMuted(next);
+    gameAudio.setBgmMuted(next);
+    if (!next) gameAudio.startBgm(activeTrackId);
+    playSfx('switch', 0.6);
+  };
+
+  const handleToggleSfx = () => {
+    const next = !sfxMuted;
+    setSfxMuted(next);
+    gameAudio.setSfxMuted(next);
+    if (!next) playSfx('pop', 0.7);
+  };
+
+  const handleChangeVolume = (val: number) => {
+    setBgmVolume(val);
+    gameAudio.setBgmVolume(val / 100);
+  };
+
+  const handleCreateMp = () => {
+    playSfx('pop', 0.8);
+    setMpError(null);
+    getSocket().emit(
+      'game:create',
+      {
+        gameId,
+        sessionLength,
+        player: {
+          userId: currentUserId,
+          displayName: currentUserName,
+          avatarSeed: user?.avatarSeed ?? currentUserId,
+          avatarColor: user?.avatarColor ?? '#C96B45',
+        },
+      },
+      (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
+        if (res?.error) setMpError(res.error);
+        else if (res?.session) {
+          setMpSession(res.session);
+          setMpSecret(res.secret ?? {});
+          setPhase('mp-lobby');
+        }
+      }
+    );
+  };
+
+  const handleJoinMp = (e: React.FormEvent) => {
+    e.preventDefault();
+    playSfx('pop', 0.8);
+    setMpError(null);
+    getSocket().emit(
+      'game:join',
+      {
+        sessionIdOrCode: joinCode,
+        player: {
+          userId: currentUserId,
+          displayName: currentUserName,
+          avatarSeed: user?.avatarSeed ?? currentUserId,
+          avatarColor: user?.avatarColor ?? '#264A3D',
+        },
+      },
+      (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
+        if (res?.error) setMpError(res.error);
+        else if (res?.session) {
+          setMpSession(res.session);
+          setMpSecret(res.secret ?? {});
+          setPhase(res.session.status === 'playing' ? 'playing' : 'mp-lobby');
+        }
+      }
+    );
+  };
+
+  const handleStartMp = () => {
+    if (!mpSession) return;
+    playSfx('win', 0.75);
+    getSocket().emit(
+      'game:start',
+      { sessionId: mpSession.sessionId },
+      (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
+        if (res?.error) setMpError(res.error);
+        else if (res?.session) {
+          setMpSession(res.session);
+          setMpSecret(res.secret ?? {});
+          setPlayKey((k) => k + 1);
+          setPhase('playing');
+        }
+      }
+    );
+  };
+
+  const sendMpAction = async (type: string, payload?: Record<string, unknown>) => {
+    if (!mpSession) return;
+    getSocket().emit(
+      'game:action',
+      { sessionId: mpSession.sessionId, action: { type, payload } },
+      (res: { error?: string }) => {
+        if (res?.error) setMpError(res.error);
+      }
+    );
+  };
+
+  const handleFinish = (score: number, summary: string, won = true) => {
+    playSfx(won ? 'win' : 'drop', 0.9);
+    if (mpSession) {
+      sendMpAction('submit-score', { score, finish: true });
+    }
+    setFinalScore(score);
+    setFinalSummary(summary);
+    setFinalWon(won);
+    recordGameResult(won);
+    setPhase('results');
+  };
+
+  const handleReplay = () => {
+    playSfx('open', 0.8);
+    if (mpSession && mpSession.hostId === currentUserId) {
+      handleStartMp();
+      return;
+    }
+    leaveMpIfAny();
+    setPlayKey((k) => k + 1);
+    setPhase('playing');
+  };
+
+  const gameProps: GameComponentProps = {
+    onFinish: handleFinish,
+    sessionLength,
+    mpSession,
+    mpSecret,
+    sendMpAction: mpSession ? sendMpAction : undefined,
+    currentUserId,
+    currentUserName,
+  };
+
+  const renderGameBody = () => {
+    switch (gameId) {
+      case 'tangkap-cilok':
+        return <TangkapCilokGame key={playKey} {...gameProps} />;
+      case 'balap-kelereng':
+        return <BalapKelerengGame key={playKey} {...gameProps} />;
+      case 'balap-becak':
+        return <BalapBecakGame key={playKey} {...gameProps} />;
+      case 'tap-secepatnya':
+        return <TapSecepatnyaGame key={playKey} {...gameProps} />;
+      case 'memory-card':
+        return <MemoryCardGame key={playKey} {...gameProps} />;
+      case 'suit-online':
+        return <SuitOnlineGame key={playKey} {...gameProps} />;
+      case 'impostor-nusantara':
+        return <ImpostorNusantaraGame key={playKey} {...gameProps} />;
+      case 'gambar-dan-tebak':
+        return <GambarDanTebakGame key={playKey} {...gameProps} />;
+      case 'quiz-nusantara':
+        return <QuizNusantaraGame key={playKey} {...gameProps} />;
+      case 'sambung-kata':
+        return <SambungKataGame key={playKey} {...gameProps} />;
+      default:
+        return <React.Fragment key={playKey}>{renderSocialOrDeckGame(gameId, gameProps)}</React.Fragment>;
+    }
+  };
+
+  const currentTrack = BGM_TRACKS[activeTrackId];
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-5">
+      {/* Top Bar: Back + Live Backsound (BGM) & SFX Control Pill */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          onClick={handleExit}
+          className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Kembali ke Semua Game
+        </button>
+
+        {/* Cozy BGM & SFX Audio Mixer Pill */}
+        <div className="flex flex-wrap items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1.5 shadow-xs text-xs">
+          <button
+            onClick={handleToggleBgm}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold transition ${
+              bgmMuted ? 'bg-[#F5E9D6] text-[#6A6357]' : 'bg-[#264A3D] text-[#FFFDF9]'
+            }`}
+            title={bgmMuted ? 'Nyalakan Backsound' : 'Matikan Backsound'}
+          >
+            <Music2 className={`h-3.5 w-3.5 ${!bgmMuted ? 'animate-pulse' : ''}`} />
+            <span>{bgmMuted ? 'BGM Off' : 'BGM On'}</span>
+          </button>
+
+          <select
+            value={activeTrackId}
+            onChange={(e) => {
+              const id = e.target.value as BgmTrackId;
+              setActiveTrackId(id);
+              setBgmMuted(false);
+              gameAudio.setBgmMuted(false);
+              gameAudio.startBgm(id);
+            }}
+            aria-label="Pilih backsound musik game"
+            className="bg-transparent text-[11px] font-semibold text-[#24231F] focus:outline-none max-w-[165px] truncate cursor-pointer"
+          >
+            {Object.values(BGM_TRACKS).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title} ({t.vibe})
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={bgmVolume}
+            onChange={(e) => handleChangeVolume(Number(e.target.value))}
+            aria-label="Volume backsound"
+            className="w-16 accent-[#C96B45] hidden sm:block"
+          />
+
+          <button
+            onClick={handleToggleSfx}
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold border transition ${
+              sfxMuted
+                ? 'bg-[#FFF7E8] text-[#6A6357] border-[#24231F]/10'
+                : 'bg-[#FBECE4] text-[#C96B45] border-[#C96B45]/25'
+            }`}
+            title="Toggle efek suara game"
+          >
+            {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            <span>SFX</span>
+          </button>
+        </div>
+      </div>
+
+      {mpError && (
+        <div className="rounded-2xl bg-[#FCEEEF] border border-[#C96B45]/40 px-4 py-2.5 text-xs font-bold text-[#C96B45]">
+          {mpError}
+        </div>
+      )}
+
+      {/* START SCREEN & INSTRUCTIONS */}
+      {phase === 'start' && (
+        <div className="temu-card p-6 sm:p-8 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            <div className="md:col-span-5">
+              <GameIllustration gameId={meta.id} accent={meta.accent} />
+            </div>
+            <div className="md:col-span-7">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-block rounded-full bg-[#FBECE4] text-[#C96B45] px-3 py-1 text-[11px] font-bold">
+                  {meta.category}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#E9F2EC] text-[#264A3D] px-3 py-1 text-[11px] font-semibold">
+                  <Music2 className="h-3 w-3" /> {currentTrack.title}
+                </span>
+              </div>
+              <h1 className="mt-3 text-3xl sm:text-4xl font-extrabold tracking-tight">{meta.title}</h1>
+              <p className="mt-1.5 text-sm font-semibold text-[#264A3D]">{meta.tagline}</p>
+              <p className="mt-2 text-sm text-[#6A6357] leading-relaxed">{meta.description}</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/8 p-4 space-y-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#C96B45]">Cara Bermain</h2>
+            <ol className="list-decimal list-inside space-y-1.5 text-xs font-medium text-[#24231F]">
+              {meta.instructions.map((ins) => (
+                <li key={ins}>{ins}</li>
+              ))}
+            </ol>
+          </div>
+
+          {/* Session Length / Stage Count Picker (Cepat / Sedang / Panjang) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#264A3D]">
+                Pilih Panjang Sesi &amp; Jumlah Stage (Soal Selalu Diacak!)
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              {(['short', 'medium', 'long'] as const).map((len) => {
+                const info = SESSION_LENGTH_META[len];
+                const active = sessionLength === len;
+                return (
+                  <button
+                    key={len}
+                    type="button"
+                    onClick={() => {
+                      playSfx('pop', 0.7);
+                      setSessionLength(len);
+                    }}
+                    className={`rounded-2xl p-3 text-left border-2 transition ${
+                      active
+                        ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D] shadow-sm'
+                        : 'bg-[#FFFDF9] text-[#24231F] border-[#24231F]/10 hover:border-[#C96B45]/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-sm font-extrabold">{info.label}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          active ? 'bg-[#F4C66A] text-[#24231F]' : 'bg-[#FFF7E8] text-[#6A6357]'
+                        }`}
+                      >
+                        {info.badge}
+                      </span>
+                    </div>
+                    <p className={`mt-1 text-[11px] ${active ? 'text-[#FFFDF9]/80' : 'text-[#6A6357]'}`}>{info.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            <div className="rounded-2xl bg-[#F2F8F4] border border-[#BBD9C6] p-5 flex flex-col justify-between space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#24231F]">Main Langsung (Solo / Lokal)</h3>
+                <p className="text-xs text-[#6A6357] mt-0.5">
+                  Langsung main sekarang dengan backsound & efek suara penuh.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  playSfx('win', 0.75);
+                  if (!bgmMuted) gameAudio.startBgm(activeTrackId);
+                  leaveMpIfAny();
+                  setPlayKey((k) => k + 1);
+                  setPhase('playing');
+                }}
+                className="w-full temu-btn-primary rounded-full py-3 text-xs font-bold inline-flex items-center justify-center gap-2"
+              >
+                <Play className="h-4 w-4 fill-current" /> Mulai Main Sekarang
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#FFFBEF] border border-[#F2DC9B] p-5 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#24231F]">Multiplayer Online (Server Otoritatif)</h3>
+                <p className="text-xs text-[#6A6357] mt-0.5">
+                  Buat room game berkode atau gabung ke room teman via Socket.IO.
+                </p>
+              </div>
+              <button
+                onClick={handleCreateMp}
+                className="w-full temu-btn-forest rounded-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="h-4 w-4" /> Buat Room Multiplayer
+              </button>
+              <form onSubmit={handleJoinMp} className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <KeyRound className="h-3.5 w-3.5 text-[#6A6357] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                    placeholder="Kode Game"
+                    maxLength={8}
+                    className="w-full rounded-full bg-white border border-[#24231F]/15 pl-8 pr-3 py-2 text-xs font-bold uppercase"
+                  />
+                </div>
+                <button type="submit" className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold">
+                  Gabung
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MULTIPLAYER LOBBY */}
+      {phase === 'mp-lobby' && mpSession && (
+        <div className="temu-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-[#C96B45]">Lobby Multiplayer · {meta.title}</span>
+              <h2 className="text-2xl font-extrabold mt-0.5">Kode Room Game: {mpSession.code}</h2>
+              <p className="text-xs text-[#6A6357]">Bagikan kode ini ke teman di Voice Room untuk gabung bersamaan!</p>
+            </div>
+            {mpSession.hostId === currentUserId ? (
+              <button onClick={handleStartMp} className="temu-btn-primary rounded-full px-6 py-3 text-sm font-bold">
+                Mulai Game ({mpSession.players.length} Pemain)
+              </button>
+            ) : (
+              <span className="rounded-full bg-[#FDF4DC] px-4 py-2 text-xs font-bold text-[#24231F]">
+                Menunggu Host memulai…
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {mpSession.players.map((p) => (
+              <div key={p.userId} className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/8 p-3 text-center">
+                <div className="text-xs font-bold flex items-center justify-center gap-1">
+                  {p.userId === mpSession.hostId && <Crown className="h-3.5 w-3.5 text-[#C96B45]" />}
+                  {p.displayName}
+                </div>
+                <div className="text-[10px] font-semibold text-[#264A3D] mt-1">Siap Main</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE GAMEPLAY */}
+      {phase === 'playing' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className={`${mpSession ? 'lg:col-span-9' : 'lg:col-span-12'} temu-card p-5 sm:p-6`}>
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#24231F]/8">
+              <h2 className="text-lg font-extrabold">{meta.title}</h2>
+              <button
+                onClick={() => {
+                  playSfx('click', 0.6);
+                  setPhase('start');
+                }}
+                className="text-xs font-semibold text-[#6A6357] hover:text-[#C96B45]"
+              >
+                Panduan
+              </button>
+            </div>
+            {renderGameBody()}
+          </div>
+
+          {mpSession && (
+            <div className="lg:col-span-3 temu-card p-4 space-y-3 h-fit">
+              <h3 className="text-xs font-bold uppercase text-[#264A3D]">Papan Skor Live</h3>
+              {[...mpSession.players]
+                .sort((a, b) => b.score - a.score)
+                .map((p, i) => (
+                  <div
+                    key={p.userId}
+                    className="flex items-center justify-between rounded-xl bg-[#FFF7E8] border border-[#24231F]/8 px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold truncate">
+                      #{i + 1} {p.displayName}
+                    </span>
+                    <span className="font-bold text-[#C96B45]">{p.score}</span>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* RESULTS SCREEN */}
+      {phase === 'results' && (
+        <div className="temu-card p-8 text-center space-y-5">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#FDF4DC] border border-[#F2DC9B]">
+            <Trophy className="h-8 w-8 text-[#D9962B]" />
+          </div>
+          <div>
+            <span className="text-xs font-bold uppercase tracking-widest text-[#C96B45]">
+              {finalWon ? 'Luar Biasa! Menang!' : 'Permainan Selesai'}
+            </span>
+            <h2 className="mt-1 text-3xl font-extrabold">{meta.title}</h2>
+            <p className="mt-2 text-sm text-[#6A6357] max-w-md mx-auto">{finalSummary}</p>
+          </div>
+          <div className="inline-block rounded-full bg-[#264A3D] text-[#FFFDF9] px-8 py-3 text-xl font-extrabold">
+            Skor Akhir: {finalScore}
+          </div>
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <button
+              onClick={handleReplay}
+              className="temu-btn-primary rounded-full px-6 py-3 text-sm font-bold inline-flex items-center gap-2"
+            >
+              <RotateCcw className="h-4 w-4" /> Main Lagi
+            </button>
+            <button onClick={handleExit} className="temu-btn-secondary rounded-full px-6 py-3 text-sm font-bold">
+              Pilih Game Lain
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

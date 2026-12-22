@@ -1,0 +1,19 @@
+{
+  "name": "TEMU — Teman Jauh, Serasa Dekat.",
+  "short_name": "TEMU",
+  "description": "Tempat nongkrong virtual orang Indonesia. Voice chat, open mic aman, & 30 game mabar seru.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF7E8",
+  "theme_color": "#FFF7E8",
+  "lang": "id-ID",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/illustrations/hero-hangout.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
