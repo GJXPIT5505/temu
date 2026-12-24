@@ -15,7 +15,7 @@ import {
   Coffee,
 } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
-import { COMMUNITY_EVENTS, TESTIMONIALS } from '../../shared/seedData';
+import { TESTIMONIALS } from '../../shared/seedData';
 import type { GameId } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
 import { HeroNusantaraIllustration, TemuAvatar, TemuLogo, VoiceWaveAnimation } from '../components/Illustrations';
@@ -103,7 +103,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage() {
-  const { user, setRoute, setShowAuthModal, rooms, communityUsers, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats, setShowOnlineModal, setShowSaweriaModal } = useTemu();
+  const { user, setRoute, setShowAuthModal, rooms, communityUsers, communityEvents, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats, setShowOnlineModal, setShowSaweriaModal } = useTemu();
   const [selectedVibe, setSelectedVibe] = useState<VibeKey>('ngakak');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [now, setNow] = useState(() => new Date());
@@ -735,35 +735,41 @@ export function LandingPage() {
         <section id="events" className="py-12 sm:py-20 px-4 sm:px-8">
           <div className="mx-auto max-w-6xl space-y-16">
             <div>
-              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#C96B45]">Agenda Mingguan</span>
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#C96B45]">Agenda Komunitas</span>
               <h2 className="mt-1.5 text-3xl font-extrabold tracking-tight mb-7">Community Events</h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {COMMUNITY_EVENTS.map((ev) => (
-                  <article key={ev.id} className="temu-card temu-card-interactive p-6 flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-3 py-0.5 font-bold">{ev.tag}</span>
-                        <span className="text-[#6A6357] font-medium inline-flex items-center gap-1">
-                          <Calendar className="h-3.5 w-3.5" /> {ev.schedule}
-                        </span>
+              {communityEvents.length === 0 ? (
+                <div className="temu-card p-8 text-center text-sm text-[#6A6357]">
+                  Belum ada event komunitas saat ini. Masuk ke TEMU untuk membuat event bareng komunitasmu!
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {communityEvents.map((ev) => (
+                    <article key={ev.id} className="temu-card temu-card-interactive p-6 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-3 py-0.5 font-bold">{ev.tag}</span>
+                          <span className="text-[#6A6357] font-medium inline-flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5" /> {ev.schedule}
+                          </span>
+                        </div>
+                        <h3 className="mt-4 text-lg font-bold leading-snug">{ev.title}</h3>
+                        <p className="mt-1 text-xs text-[#6A6357]">Bersama {ev.host}</p>
                       </div>
-                      <h3 className="mt-4 text-lg font-bold leading-snug">{ev.title}</h3>
-                      <p className="mt-1 text-xs text-[#6A6357]">Bersama {ev.host}</p>
-                    </div>
-                    <div className="mt-6 pt-3.5 border-t border-[#24231F]/6 flex items-center justify-between text-xs">
-                      <span className="text-[#6A6357] inline-flex items-center gap-1.5 font-medium">
-                        <Users className="h-3.5 w-3.5 text-[#264A3D]" /> {ev.participants} bergabung
-                      </span>
-                      <button
-                        onClick={() => openGame(ev.gameId as never)}
-                        className="font-bold text-[#C96B45] hover:underline"
-                      >
-                        Coba gamenya →
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
+                      <div className="mt-6 pt-3.5 border-t border-[#24231F]/6 flex items-center justify-between text-xs">
+                        <span className="text-[#6A6357] inline-flex items-center gap-1.5 font-medium">
+                          <Users className="h-3.5 w-3.5 text-[#264A3D]" /> {ev.participantIds.length} bergabung
+                        </span>
+                        <button
+                          onClick={() => (user ? setRoute('home') : setShowAuthModal(true))}
+                          className="font-bold text-[#C96B45] hover:underline"
+                        >
+                          Ikut event →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* TESTIMONIALS */}

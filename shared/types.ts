@@ -404,6 +404,19 @@ export interface LiveKitTokenResponse {
   message: string;
 }
 
+export interface CommunityEvent {
+  id: string;
+  title: string;
+  schedule: string;
+  host: string;
+  hostId: string;
+  category: RoomCategory;
+  gameId?: GameId | null;
+  tag: string;
+  participantIds: string[];
+  createdAt: number;
+}
+
 export interface SaweriaDonation {
   id: string;
   donatorName: string;

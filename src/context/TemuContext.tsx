@@ -1,11 +1,13 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import type {
+  CommunityEvent,
   DirectMessage,
   FriendRequestItem,
   GameId,
   InterestTag,
   LivePresenceStats,
   OnlineUserSummary,
+  RoomCategory,
   RoomMessage,
   RoomOrGameInvite,
   SaweriaDonation,
@@ -13,6 +15,9 @@ import type {
   VoiceRoom,
 } from '../../shared/types';
 import {
+  createEventApi,
+  deleteEventApi,
+  fetchEventsApi,
   fetchRecentDonationsApi,
   fetchRoomsApi,
   fetchServerHealth,
@@ -25,6 +30,7 @@ import {
   sendDirectMessageApi,
   sendFriendRequestApi,
   sendRoomOrGameInviteApi,
+  toggleJoinEventApi,
   upsertUserApi,
 } from '../lib/realtime';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -138,6 +144,17 @@ interface TemuContextValue {
   recentDonations: SaweriaDonation[];
   liveDonationToast: SaweriaDonation | null;
   dismissDonationToast: () => void;
+  // Real-time Community Events
+  communityEvents: CommunityEvent[];
+  createCommunityEvent: (payload: {
+    title: string;
+    schedule: string;
+    tag: string;
+    category: RoomCategory;
+    gameId?: GameId | null;
+  }) => Promise<string | null>;
+  toggleJoinCommunityEvent: (eventId: string) => Promise<void>;
+  deleteCommunityEvent: (eventId: string) => Promise<void>;
 }
 
 const STORAGE_KEY = 'temu_profile_v1';
@@ -227,6 +244,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   const [showSaweriaModal, setShowSaweriaModal] = useState(false);
   const [recentDonations, setRecentDonations] = useState<SaweriaDonation[]>([]);
   const [liveDonationToast, setLiveDonationToast] = useState<SaweriaDonation | null>(null);
+  const [communityEvents, setCommunityEvents] = useState<CommunityEvent[]>([]);
 
   // Real Social State (backed by server/worker, zero dummy NPCs)
   const [friendIds, setFriendIds] = useState<string[]>([]);
@@ -369,6 +387,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     fetchRecentDonationsApi()
       .then((list) => setRecentDonations(list))
       .catch(() => {});
+    fetchEventsApi()
+      .then((list) => setCommunityEvents(list))
+      .catch(() => {});
     const socket = getSocket();
 
     const onSnapshot = (list: VoiceRoom[]) => setRooms(list);
@@ -454,6 +475,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       setRecentDonations((prev) => [donation, ...prev.filter((d) => d.id !== donation.id)].slice(0, 20));
       setLiveDonationToast(donation);
     };
+    const onEventsSnapshot = (list: CommunityEvent[]) => {
+      if (Array.isArray(list)) setCommunityEvents(list);
+    };
 
     socket.emit('rooms:subscribe');
     socket.on('rooms:snapshot', onSnapshot);
@@ -469,6 +493,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     socket.on('social:invite', onSocialInvite);
     socket.on('room:game-invite', onSocialInvite);
     socket.on('saweria:donation', onSaweriaDonation);
+    socket.on('events:snapshot', onEventsSnapshot);
 
     return () => {
       socket.emit('rooms:unsubscribe');
@@ -485,6 +510,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       socket.off('social:invite', onSocialInvite);
       socket.off('room:game-invite', onSocialInvite);
       socket.off('saweria:donation', onSaweriaDonation);
+      socket.off('events:snapshot', onEventsSnapshot);
     };
   }, [refreshRooms, refreshUsers, refreshSocial, user, disconnectVoiceSession]);
 
@@ -1084,6 +1110,59 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     [joinVoiceRoomByCode, openGameWithCode]
   );
 
+  const createCommunityEvent = useCallback(
+    async (payload: {
+      title: string;
+      schedule: string;
+      tag: string;
+      category: RoomCategory;
+      gameId?: GameId | null;
+    }): Promise<string | null> => {
+      if (!user) {
+        setShowAuthModal(true);
+        return 'Masuk terlebih dahulu untuk membuat event.';
+      }
+      try {
+        await createEventApi({
+          ...payload,
+          host: user.displayName,
+          hostId: user.id,
+        });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    },
+    [user]
+  );
+
+  const toggleJoinCommunityEvent = useCallback(
+    async (eventId: string) => {
+      if (!user) {
+        setShowAuthModal(true);
+        return;
+      }
+      try {
+        await toggleJoinEventApi(eventId, user.id);
+      } catch {
+        // ignore
+      }
+    },
+    [user]
+  );
+
+  const deleteCommunityEvent = useCallback(
+    async (eventId: string) => {
+      if (!user) return;
+      try {
+        await deleteEventApi(eventId, user.id);
+      } catch {
+        // ignore
+      }
+    },
+    [user]
+  );
+
   const onlineUsers = liveStats.onlineUsers && liveStats.onlineUsers.length > 0
     ? liveStats.onlineUsers
     : communityUsers.filter((u) => u.online);
@@ -1171,6 +1250,10 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         recentDonations,
         liveDonationToast,
         dismissDonationToast: () => setLiveDonationToast(null),
+        communityEvents,
+        createCommunityEvent,
+        toggleJoinCommunityEvent,
+        deleteCommunityEvent,
       }}
     >
       {children}

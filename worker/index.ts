@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type {
   BannedAccount,
+  CommunityEvent,
   DirectMessage,
   FlaggedAccountSummary,
   FriendRequestItem,
@@ -114,7 +115,7 @@ function corsHeadersFor(request: Request, env: Env): Record<string, string> {
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, x-admin-key',
     'Access-Control-Allow-Credentials': 'true',
     Vary: 'Origin',
@@ -213,6 +214,18 @@ export class TemuHub extends DurableObject<Env> {
           donator_name TEXT NOT NULL,
           amount INTEGER NOT NULL,
           message TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS community_events (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          schedule TEXT NOT NULL,
+          host TEXT NOT NULL,
+          host_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          game_id TEXT,
+          tag TEXT NOT NULL,
+          participant_ids TEXT NOT NULL,
           created_at INTEGER NOT NULL
         );
       `);
@@ -592,6 +605,39 @@ export class TemuHub extends DurableObject<Env> {
     }
   }
 
+  private listCommunityEvents(): CommunityEvent[] {
+    return this.ctx.storage.sql
+      .exec<{
+        id: string;
+        title: string;
+        schedule: string;
+        host: string;
+        host_id: string;
+        category: string;
+        game_id: string | null;
+        tag: string;
+        participant_ids: string;
+        created_at: number;
+      }>('SELECT * FROM community_events ORDER BY created_at DESC LIMIT 30')
+      .toArray()
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        schedule: r.schedule,
+        host: r.host,
+        hostId: r.host_id,
+        category: r.category as RoomCategory,
+        gameId: (r.game_id as GameId | null) ?? null,
+        tag: r.tag,
+        participantIds: JSON.parse(r.participant_ids || '[]') as string[],
+        createdAt: r.created_at,
+      }));
+  }
+
+  private broadcastEvents() {
+    this.broadcastAll('events:snapshot', this.listCommunityEvents());
+  }
+
   private listRecentDonations(): SaweriaDonation[] {
     return this.ctx.storage.sql
       .exec<{
@@ -764,6 +810,83 @@ export class TemuHub extends DurableObject<Env> {
         200,
         cors
       );
+    }
+
+    // ---- Real-Time Community Events ----
+    if (method === 'GET' && path === '/api/events') {
+      return jsonResponse({ events: this.listCommunityEvents() }, 200, cors);
+    }
+
+    if (method === 'POST' && path === '/api/events') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const title = String(body.title ?? '').trim().slice(0, 90);
+      const schedule = String(body.schedule ?? '').trim().slice(0, 60);
+      const host = String(body.host ?? 'Komunitas TEMU').trim().slice(0, 60);
+      const hostId = String(body.hostId ?? '').trim();
+      if (title.length < 3 || !schedule || !hostId) {
+        return jsonResponse({ error: 'Judul (min 3 karakter), jadwal, dan host diperlukan.' }, 400, cors);
+      }
+      const ev: CommunityEvent = {
+        id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+        title,
+        schedule,
+        host,
+        hostId,
+        category: (body.category as RoomCategory) || 'Komunitas Lokal',
+        gameId: body.gameId ? (String(body.gameId) as GameId) : null,
+        tag: String(body.tag ?? 'Komunitas').trim().slice(0, 24) || 'Komunitas',
+        participantIds: [hostId],
+        createdAt: Date.now(),
+      };
+      this.ctx.storage.sql.exec(
+        `INSERT INTO community_events (id, title, schedule, host, host_id, category, game_id, tag, participant_ids, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ev.id,
+        ev.title,
+        ev.schedule,
+        ev.host,
+        ev.hostId,
+        ev.category,
+        ev.gameId ?? null,
+        ev.tag,
+        JSON.stringify(ev.participantIds),
+        ev.createdAt
+      );
+      this.broadcastEvents();
+      return jsonResponse({ event: ev }, 201, cors);
+    }
+
+    if (method === 'POST' && path.startsWith('/api/events/') && path.endsWith('/join')) {
+      const id = decodeURIComponent(path.slice('/api/events/'.length, -'/join'.length));
+      const body = (await request.json().catch(() => ({}))) as { userId?: string };
+      const uid = String(body.userId ?? '').trim();
+      if (!uid) return jsonResponse({ error: 'userId diperlukan.' }, 400, cors);
+      const existing = this.listCommunityEvents().find((e) => e.id === id);
+      if (!existing) return jsonResponse({ error: 'Event tidak ditemukan.' }, 404, cors);
+      const nextIds = existing.participantIds.includes(uid)
+        ? existing.participantIds.filter((x) => x !== uid)
+        : [...existing.participantIds, uid];
+      this.ctx.storage.sql.exec(
+        'UPDATE community_events SET participant_ids = ? WHERE id = ?',
+        JSON.stringify(nextIds),
+        id
+      );
+      this.broadcastEvents();
+      return jsonResponse({ event: { ...existing, participantIds: nextIds } }, 200, cors);
+    }
+
+    if (method === 'DELETE' && path.startsWith('/api/events/')) {
+      const id = decodeURIComponent(path.slice('/api/events/'.length));
+      const uid = url.searchParams.get('userId')?.trim() ?? '';
+      const existing = this.listCommunityEvents().find((e) => e.id === id);
+      if (!existing) return jsonResponse({ error: 'Event tidak ditemukan.' }, 404, cors);
+      const isAdmin = await this.isValidAdmin(request);
+      if (!isAdmin && existing.hostId !== uid) {
+        return jsonResponse({ error: 'Hanya pembuat event yang dapat menghapus event ini.' }, 403, cors);
+      }
+      this.ctx.storage.sql.exec('DELETE FROM community_events WHERE id = ?', id);
+      this.broadcastEvents();
+      return jsonResponse({ ok: true }, 200, cors);
     }
 
     // ---- Saweria Webhook & Recent Supporters ----

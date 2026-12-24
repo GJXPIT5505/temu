@@ -6,6 +6,7 @@ import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
 import { AccessToken } from 'livekit-server-sdk';
 import type {
+  CommunityEvent,
   DirectMessage,
   FriendRequestItem,
   GameId,
@@ -115,6 +116,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
   >();
   const directMessagesStore: DirectMessage[] = [];
   const donationsStore: SaweriaDonation[] = [];
+  const eventsStore: CommunityEvent[] = [];
 
   function upsertUserProfile(raw: Record<string, unknown>) {
     const id = String(raw.id ?? raw.userId ?? '').trim();
@@ -496,6 +498,61 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     emitToUser(to, 'social:dm', dm);
     emitToUser(from, 'social:dm', dm);
     res.status(201).json({ invite, message: dm });
+  });
+
+  // ===================== REAL-TIME COMMUNITY EVENTS =====================
+  app.get('/api/events', (_req, res) => {
+    res.json({ events: eventsStore });
+  });
+
+  app.post('/api/events', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = String(body.title ?? '').trim().slice(0, 90);
+    const schedule = String(body.schedule ?? '').trim().slice(0, 60);
+    const host = String(body.host ?? 'Komunitas TEMU').trim().slice(0, 60);
+    const hostId = String(body.hostId ?? '').trim();
+    if (title.length < 3 || !schedule || !hostId) {
+      return res.status(400).json({ error: 'Judul (min 3 karakter), jadwal, dan host diperlukan.' });
+    }
+    const ev: CommunityEvent = {
+      id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+      title,
+      schedule,
+      host,
+      hostId,
+      category: (body.category as RoomCategory) || 'Komunitas Lokal',
+      gameId: body.gameId ? (String(body.gameId) as GameId) : null,
+      tag: String(body.tag ?? 'Komunitas').trim().slice(0, 24) || 'Komunitas',
+      participantIds: [hostId],
+      createdAt: Date.now(),
+    };
+    eventsStore.unshift(ev);
+    io.emit('events:snapshot', eventsStore);
+    res.status(201).json({ event: ev });
+  });
+
+  app.post('/api/events/:id/join', (req, res) => {
+    const uid = String(req.body?.userId ?? '').trim();
+    const ev = eventsStore.find((e) => e.id === req.params.id);
+    if (!uid) return res.status(400).json({ error: 'userId diperlukan.' });
+    if (!ev) return res.status(404).json({ error: 'Event tidak ditemukan.' });
+    ev.participantIds = ev.participantIds.includes(uid)
+      ? ev.participantIds.filter((x) => x !== uid)
+      : [...ev.participantIds, uid];
+    io.emit('events:snapshot', eventsStore);
+    res.json({ event: ev });
+  });
+
+  app.delete('/api/events/:id', (req, res) => {
+    const idx = eventsStore.findIndex((e) => e.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: 'Event tidak ditemukan.' });
+    const uid = String(req.query.userId ?? '').trim();
+    if (!isValidAdminKey(req.header('x-admin-key')) && eventsStore[idx].hostId !== uid) {
+      return res.status(403).json({ error: 'Hanya pembuat event yang dapat menghapus event ini.' });
+    }
+    eventsStore.splice(idx, 1);
+    io.emit('events:snapshot', eventsStore);
+    res.json({ ok: true });
   });
 
   // ===================== SAWERIA WEBHOOK & SUPPORTERS =====================

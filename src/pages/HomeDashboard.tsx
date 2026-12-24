@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart } from 'lucide-react';
+import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart, Plus, Trash2, Check } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
-import { COMMUNITY_EVENTS } from '../../shared/seedData';
 import { useTemu } from '../context/TemuContext';
 import { TemuAvatar } from '../components/Illustrations';
 import { GameIllustration } from '../components/GameIllustrations';
@@ -23,10 +22,36 @@ export function HomeDashboard() {
     setShowOnlineModal,
     setShowSaweriaModal,
     recentDonations,
+    communityEvents,
+    createCommunityEvent,
+    toggleJoinCommunityEvent,
+    deleteCommunityEvent,
   } = useTemu();
 
   const [now, setNow] = useState(() => new Date());
   const [quoteIdx, setQuoteIdx] = useState(() => Math.floor(Math.random() * 5));
+  const [showCreateEvent, setShowCreateEvent] = useState(false);
+  const [evTitle, setEvTitle] = useState('');
+  const [evSchedule, setEvSchedule] = useState('');
+  const [evTag, setEvTag] = useState('Komunitas');
+  const [evError, setEvError] = useState<string | null>(null);
+
+  const handleCreateEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEvError(null);
+    const err = await createCommunityEvent({
+      title: evTitle,
+      schedule: evSchedule,
+      tag: evTag,
+      category: 'Komunitas Lokal',
+    });
+    if (err) setEvError(err);
+    else {
+      setEvTitle('');
+      setEvSchedule('');
+      setShowCreateEvent(false);
+    }
+  };
 
   // Keep real local clock & period accurate + auto-rotate Si Temu's quote every 6.5s
   useEffect(() => {
@@ -364,21 +389,117 @@ export function HomeDashboard() {
           </div>
 
           <div className="temu-card p-5">
-            <h3 className="text-sm font-bold flex items-center gap-2 mb-3.5">
-              <Calendar className="h-4 w-4 text-[#264A3D]" /> Event Komunitas
-            </h3>
-            <div className="space-y-3">
-              {COMMUNITY_EVENTS.map((ev) => (
-                <div key={ev.id} className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/6 p-3.5">
-                  <div className="flex items-center justify-between text-[10px] font-semibold text-[#C96B45]">
-                    <span>{ev.tag}</span>
-                    <span>{ev.schedule}</span>
-                  </div>
-                  <div className="mt-1 text-xs font-bold">{ev.title}</div>
-                  <div className="mt-1 text-[11px] text-[#6A6357]">{ev.participants} bergabung</div>
-                </div>
-              ))}
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-[#264A3D]" /> Event Komunitas ({communityEvents.length})
+              </h3>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateEvent((v) => !v)}
+                  className="text-xs font-bold text-[#C96B45] hover:underline inline-flex items-center gap-0.5"
+                >
+                  <Plus className="h-3.5 w-3.5" /> {showCreateEvent ? 'Tutup' : 'Buat Event'}
+                </button>
+              )}
             </div>
+
+            {showCreateEvent && (
+              <form onSubmit={handleCreateEvent} className="mb-3.5 rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-3 space-y-2">
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={90}
+                  value={evTitle}
+                  onChange={(e) => setEvTitle(e.target.value)}
+                  placeholder="Nama event (cth. Mabar Impostor Malam Minggu)"
+                  className="w-full rounded-xl bg-white border border-[#24231F]/15 px-3 py-1.5 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={evSchedule}
+                    onChange={(e) => setEvSchedule(e.target.value)}
+                    placeholder="Jadwal (cth. Sabtu, 20:00 WIB)"
+                    className="rounded-xl bg-white border border-[#24231F]/15 px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    value={evTag}
+                    onChange={(e) => setEvTag(e.target.value)}
+                    aria-label="Jenis event"
+                    className="rounded-xl bg-white border border-[#24231F]/15 px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="Komunitas">Komunitas</option>
+                    <option value="Turnamen">Turnamen</option>
+                    <option value="Voice Hangout">Voice Hangout</option>
+                    <option value="Mabar">Mabar</option>
+                  </select>
+                </div>
+                {evError && <p className="text-[11px] font-bold text-[#C96B45]">{evError}</p>}
+                <button type="submit" className="w-full temu-btn-primary rounded-full py-1.5 text-xs font-extrabold">
+                  Publikasikan Event Live
+                </button>
+              </form>
+            )}
+
+            {communityEvents.length === 0 ? (
+              <div className="rounded-2xl bg-[#FFF7E8]/70 border border-[#24231F]/6 px-4 py-5 text-center text-xs text-[#6A6357]">
+                Belum ada event komunitas saat ini.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {communityEvents.map((ev) => {
+                  const joined = Boolean(user && ev.participantIds.includes(user.id));
+                  const isHost = Boolean(user && ev.hostId === user.id);
+                  return (
+                    <div key={ev.id} className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/6 p-3.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#C96B45]">
+                        <span>{ev.tag}</span>
+                        <span>{ev.schedule}</span>
+                      </div>
+                      <div className="mt-1 text-xs font-bold text-[#24231F]">{ev.title}</div>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#6A6357]">
+                          {ev.participantIds.length} bergabung · {ev.host}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void toggleJoinCommunityEvent(ev.id)}
+                            className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold inline-flex items-center gap-1 transition ${
+                              joined
+                                ? 'bg-[#E9F2EC] text-[#264A3D]'
+                                : 'bg-[#264A3D] text-[#FFFDF9] hover:bg-[#1E3B30]'
+                            }`}
+                          >
+                            {joined ? (
+                              <>
+                                <Check className="h-3 w-3" /> Ikut
+                              </>
+                            ) : (
+                              'Gabung'
+                            )}
+                          </button>
+                          {isHost && (
+                            <button
+                              type="button"
+                              onClick={() => void deleteCommunityEvent(ev.id)}
+                              title="Hapus event"
+                              className="p-1 rounded-full text-[#C96B45] hover:bg-[#FCEEEF]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             <button
               onClick={() => setRoute('explore')}
               className="mt-4 w-full temu-btn-secondary rounded-full py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5"

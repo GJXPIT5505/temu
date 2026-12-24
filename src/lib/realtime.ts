@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 import type {
   BannedAccount,
+  CommunityEvent,
   DirectMessage,
   FlaggedAccountSummary,
   FriendRequestItem,
@@ -347,6 +348,41 @@ export async function sendRoomOrGameInviteApi(payload: {
   return apiFetch('/api/social/invite', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchEventsApi(): Promise<CommunityEvent[]> {
+  const data = await apiFetch<{ events: CommunityEvent[] }>('/api/events');
+  return data.events ?? [];
+}
+
+export async function createEventApi(payload: {
+  title: string;
+  schedule: string;
+  host: string;
+  hostId: string;
+  category: RoomCategory;
+  gameId?: GameId | null;
+  tag: string;
+}): Promise<CommunityEvent> {
+  const data = await apiFetch<{ event: CommunityEvent }>('/api/events', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.event;
+}
+
+export async function toggleJoinEventApi(eventId: string, userId: string): Promise<CommunityEvent> {
+  const data = await apiFetch<{ event: CommunityEvent }>(`/api/events/${encodeURIComponent(eventId)}/join`, {
+    method: 'POST',
+    body: JSON.stringify({ userId }),
+  });
+  return data.event;
+}
+
+export async function deleteEventApi(eventId: string, userId: string): Promise<void> {
+  await apiFetch(`/api/events/${encodeURIComponent(eventId)}?userId=${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
   });
 }
 

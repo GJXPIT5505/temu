@@ -35,38 +35,17 @@ export const COMMUNITY_USERS: UserProfile[] = [];
 
 export const SEED_ROOMS: SeedRoomTemplate[] = [];
 
-export const COMMUNITY_EVENTS = [
-  {
-    id: 'evt-1',
-    title: 'Turnamen Impostor Nusantara Vol. 12',
-    schedule: 'Sabtu, 20:00 WIB',
-    host: 'Komunitas Mabar Bandung & Jogja',
-    participants: 148,
-    category: 'Mabar Santuy' as RoomCategory,
-    gameId: 'impostor-nusantara',
-    tag: 'Turnamen',
-  },
-  {
-    id: 'evt-2',
-    title: 'Malam Angkringan & Deep Talk Lintas Pulau',
-    schedule: 'Jumat, 21:30 WIB',
-    host: 'TEMU Nusantara Hosts',
-    participants: 92,
-    category: 'Angkringan Malam' as RoomCategory,
-    gameId: 'angkringan-deep-talk',
-    tag: 'Voice Hangout',
-  },
-  {
-    id: 'evt-3',
-    title: 'Liga Quiz Nusantara: Adu Wawasan 38 Provinsi',
-    schedule: 'Minggu, 19:30 WIB',
-    host: 'Klub Trivia Indonesia',
-    participants: 215,
-    category: 'Komunitas Lokal' as RoomCategory,
-    gameId: 'quiz-nusantara',
-    tag: 'Komunitas',
-  },
-];
+// Dummy community events intentionally removed — events come from real-time server/worker data.
+export const COMMUNITY_EVENTS: {
+  id: string;
+  title: string;
+  schedule: string;
+  host: string;
+  participants: number;
+  category: RoomCategory;
+  gameId: string;
+  tag: string;
+}[] = [];
 
 export const TESTIMONIALS = [
   {
