@@ -12,6 +12,7 @@ import {
   Sparkles,
   ChevronDown,
   Headphones,
+  Coffee,
 } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { COMMUNITY_EVENTS, TESTIMONIALS } from '../../shared/seedData';
@@ -102,7 +103,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage() {
-  const { user, setRoute, setShowAuthModal, rooms, communityUsers, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats, setShowOnlineModal } = useTemu();
+  const { user, setRoute, setShowAuthModal, rooms, communityUsers, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats, setShowOnlineModal, setShowSaweriaModal } = useTemu();
   const [selectedVibe, setSelectedVibe] = useState<VibeKey>('ngakak');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [now, setNow] = useState(() => new Date());
@@ -139,7 +140,18 @@ export function LandingPage() {
       {/* Floating Gen-Z Editorial Header */}
       <header className="sticky top-0 z-30 border-b border-[#24231F]/6 bg-[#FFF7E8]/85 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 sm:px-8 h-16 sm:h-18 flex items-center justify-between">
-          <TemuLogo />
+          <div className="flex items-center gap-2 shrink-0">
+            <TemuLogo />
+            <button
+              type="button"
+              onClick={() => setShowSaweriaModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF4DC] hover:bg-[#F4C66A] border border-[#E5B85C] px-2.5 py-1 text-[11px] font-extrabold text-[#24231F] whitespace-nowrap shrink-0 transition"
+              title="Dukung TEMU di Saweria"
+            >
+              <Coffee className="h-3.5 w-3.5 text-[#C96B45]" />
+              <span className="hidden sm:inline">Saweria</span>
+            </button>
+          </div>
 
           <nav className="hidden md:flex items-center gap-7 text-[13.5px] font-semibold text-[#6A6357]" aria-label="Navigasi landing page">
             <a href="#vibe-check" className="hover:text-[#24231F] transition">
@@ -859,7 +871,18 @@ export function LandingPage() {
       <footer className="border-t border-[#24231F]/8 bg-[#FFF7E8] py-12 px-4 sm:px-8">
         <div className="mx-auto max-w-6xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div>
+            <div className="flex items-center gap-2 shrink-0">
             <TemuLogo />
+            <button
+              type="button"
+              onClick={() => setShowSaweriaModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF4DC] hover:bg-[#F4C66A] border border-[#E5B85C] px-2.5 py-1 text-[11px] font-extrabold text-[#24231F] whitespace-nowrap shrink-0 transition"
+              title="Dukung TEMU di Saweria"
+            >
+              <Coffee className="h-3.5 w-3.5 text-[#C96B45]" />
+              <span className="hidden sm:inline">Saweria</span>
+            </button>
+          </div>
             <p className="mt-2.5 text-xs text-[#6A6357] max-w-sm leading-relaxed">
               Tempat nongkrong virtual orang Indonesia. Teman jauh, serasa dekat. Bukan aplikasi dating — dirancang
               aman untuk usia 13+.

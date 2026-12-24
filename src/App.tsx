@@ -5,6 +5,7 @@ import { AuthModal } from './components/AuthModal';
 import { SafetyModals } from './components/SafetyModals';
 import { FloatingBgmPlayer } from './components/FloatingBgmPlayer';
 import { OnlineUsersModal } from './components/OnlineUsersModal';
+import { SaweriaLiveToast, SaweriaModal } from './components/SaweriaModal';
 import { LandingPage } from './pages/LandingPage';
 import { updatePageSeo } from './lib/seo';
 
@@ -43,6 +44,8 @@ function TemuRouter() {
         <LandingPage />
         <FloatingBgmPlayer />
         <OnlineUsersModal />
+        <SaweriaModal />
+        <SaweriaLiveToast />
         <AuthModal />
         <SafetyModals />
       </>
@@ -62,6 +65,8 @@ function TemuRouter() {
       </Suspense>
       <FloatingBgmPlayer />
       <OnlineUsersModal />
+      <SaweriaModal />
+      <SaweriaLiveToast />
       <AuthModal />
       <SafetyModals />
     </AppShell>

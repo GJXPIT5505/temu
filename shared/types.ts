@@ -404,6 +404,14 @@ export interface LiveKitTokenResponse {
   message: string;
 }
 
+export interface SaweriaDonation {
+  id: string;
+  donatorName: string;
+  amount: number;
+  message: string;
+  createdAt: number;
+}
+
 export interface LivePresenceStats {
   onlineCount: number;
   inRoomsCount: number;

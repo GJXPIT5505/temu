@@ -8,10 +8,12 @@ import type {
   OnlineUserSummary,
   RoomMessage,
   RoomOrGameInvite,
+  SaweriaDonation,
   UserProfile,
   VoiceRoom,
 } from '../../shared/types';
 import {
+  fetchRecentDonationsApi,
   fetchRoomsApi,
   fetchServerHealth,
   fetchSocialApi,
@@ -126,11 +128,16 @@ interface TemuContextValue {
     roomInvite?: DirectMessage['roomInvite'],
     gameInvite?: DirectMessage['gameInvite']
   ) => Promise<void>;
-  // Safety Modals
+  // Safety Modals & Saweria
   reportTarget: { userId: string; displayName: string; roomId?: string } | null;
   setReportTarget: (t: { userId: string; displayName: string; roomId?: string } | null) => void;
   showGuidelines: boolean;
   setShowGuidelines: (open: boolean) => void;
+  showSaweriaModal: boolean;
+  setShowSaweriaModal: (open: boolean) => void;
+  recentDonations: SaweriaDonation[];
+  liveDonationToast: SaweriaDonation | null;
+  dismissDonationToast: () => void;
 }
 
 const STORAGE_KEY = 'temu_profile_v1';
@@ -217,6 +224,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     null
   );
   const [showGuidelines, setShowGuidelines] = useState(false);
+  const [showSaweriaModal, setShowSaweriaModal] = useState(false);
+  const [recentDonations, setRecentDonations] = useState<SaweriaDonation[]>([]);
+  const [liveDonationToast, setLiveDonationToast] = useState<SaweriaDonation | null>(null);
 
   // Real Social State (backed by server/worker, zero dummy NPCs)
   const [friendIds, setFriendIds] = useState<string[]>([]);
@@ -356,6 +366,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshRooms();
     refreshUsers();
+    fetchRecentDonationsApi()
+      .then((list) => setRecentDonations(list))
+      .catch(() => {});
     const socket = getSocket();
 
     const onSnapshot = (list: VoiceRoom[]) => setRooms(list);
@@ -437,6 +450,10 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       if (invite.fromUserId === user?.id) return;
       setIncomingInvites((prev) => [invite, ...prev.filter((i) => i.id !== invite.id)].slice(0, 5));
     };
+    const onSaweriaDonation = (donation: SaweriaDonation) => {
+      setRecentDonations((prev) => [donation, ...prev.filter((d) => d.id !== donation.id)].slice(0, 20));
+      setLiveDonationToast(donation);
+    };
 
     socket.emit('rooms:subscribe');
     socket.on('rooms:snapshot', onSnapshot);
@@ -451,6 +468,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     socket.on('social:dm', onSocialDm);
     socket.on('social:invite', onSocialInvite);
     socket.on('room:game-invite', onSocialInvite);
+    socket.on('saweria:donation', onSaweriaDonation);
 
     return () => {
       socket.emit('rooms:unsubscribe');
@@ -466,6 +484,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       socket.off('social:dm', onSocialDm);
       socket.off('social:invite', onSocialInvite);
       socket.off('room:game-invite', onSocialInvite);
+      socket.off('saweria:donation', onSaweriaDonation);
     };
   }, [refreshRooms, refreshUsers, refreshSocial, user, disconnectVoiceSession]);
 
@@ -1147,6 +1166,11 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         setReportTarget,
         showGuidelines,
         setShowGuidelines,
+        showSaweriaModal,
+        setShowSaweriaModal,
+        recentDonations,
+        liveDonationToast,
+        dismissDonationToast: () => setLiveDonationToast(null),
       }}
     >
       {children}

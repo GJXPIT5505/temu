@@ -15,6 +15,7 @@ import type {
   RoomMessage,
   RoomOrGameInvite,
   SafetyReport,
+  SaweriaDonation,
   VoiceRoom,
 } from '../shared/types.ts';
 import { AuthoritativeGameEngine } from '../server/gameEngine.ts';
@@ -205,6 +206,13 @@ export class TemuHub extends DurableObject<Env> {
           text TEXT NOT NULL,
           room_invite TEXT,
           game_invite TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS donations (
+          id TEXT PRIMARY KEY,
+          donator_name TEXT NOT NULL,
+          amount INTEGER NOT NULL,
+          message TEXT NOT NULL,
           created_at INTEGER NOT NULL
         );
       `);
@@ -578,6 +586,31 @@ export class TemuHub extends DurableObject<Env> {
     }
   }
 
+  private broadcastAll(event: string, data: unknown) {
+    for (const c of this.clients.values()) {
+      this.sendTo(c.ws, event, data);
+    }
+  }
+
+  private listRecentDonations(): SaweriaDonation[] {
+    return this.ctx.storage.sql
+      .exec<{
+        id: string;
+        donator_name: string;
+        amount: number;
+        message: string;
+        created_at: number;
+      }>('SELECT * FROM donations ORDER BY created_at DESC LIMIT 20')
+      .toArray()
+      .map((r) => ({
+        id: r.id,
+        donatorName: r.donator_name,
+        amount: r.amount,
+        message: r.message,
+        createdAt: r.created_at,
+      }));
+  }
+
   private broadcastLobby() {
     const publicList = Array.from(this.rooms.values())
       .filter((r) => !r.isPrivate)
@@ -731,6 +764,38 @@ export class TemuHub extends DurableObject<Env> {
         200,
         cors
       );
+    }
+
+    // ---- Saweria Webhook & Recent Supporters ----
+    if (method === 'GET' && path === '/api/saweria/recent') {
+      return jsonResponse({ donations: this.listRecentDonations() }, 200, cors);
+    }
+
+    if (method === 'POST' && path === '/api/saweria/webhook') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const amount = Math.max(0, Math.round(Number(body.amount_raw ?? body.amount ?? 0)));
+      const donatorName = String(body.donator_name ?? body.donatorName ?? 'Anonim').trim().slice(0, 60) || 'Anonim';
+      const message = String(body.message ?? '').trim().slice(0, 240);
+      if (amount <= 0) {
+        return jsonResponse({ error: 'Nominal donasi tidak valid.' }, 400, cors);
+      }
+      const donation: SaweriaDonation = {
+        id: String(body.id ?? `saw-${crypto.randomUUID().slice(0, 8)}`).slice(0, 64),
+        donatorName,
+        amount,
+        message,
+        createdAt: Date.now(),
+      };
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO donations (id, donator_name, amount, message, created_at) VALUES (?, ?, ?, ?, ?)',
+        donation.id,
+        donation.donatorName,
+        donation.amount,
+        donation.message,
+        donation.createdAt
+      );
+      this.broadcastAll('saweria:donation', donation);
+      return jsonResponse({ ok: true, donation }, 200, cors);
     }
 
     // ---- Real Users Directory & Social Graph REST API ----

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw } from 'lucide-react';
+import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { COMMUNITY_EVENTS } from '../../shared/seedData';
 import { useTemu } from '../context/TemuContext';
@@ -7,9 +7,23 @@ import { TemuAvatar } from '../components/Illustrations';
 import { GameIllustration } from '../components/GameIllustrations';
 import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
 import { playSfx } from '../games/soundSynth';
+import { SAWERIA_URL, formatRupiah } from '../components/SaweriaModal';
 
 export function HomeDashboard() {
-  const { user, rooms, setRoute, openVoiceRoom, openGame, communityUsers, friendIds, serverOnline, liveStats, setShowOnlineModal } = useTemu();
+  const {
+    user,
+    rooms,
+    setRoute,
+    openVoiceRoom,
+    openGame,
+    communityUsers,
+    friendIds,
+    serverOnline,
+    liveStats,
+    setShowOnlineModal,
+    setShowSaweriaModal,
+    recentDonations,
+  } = useTemu();
 
   const [now, setNow] = useState(() => new Date());
   const [quoteIdx, setQuoteIdx] = useState(() => Math.floor(Math.random() * 5));
@@ -252,6 +266,61 @@ export function HomeDashboard() {
 
         {/* Right Sidebar */}
         <div className="lg:col-span-4 space-y-5">
+          {/* Saweria Support & Live Supporters Card */}
+          <div className="rounded-[1.75rem] bg-[#FFFBEF] border-2 border-[#F2DC9B] p-5 space-y-3.5 shadow-[0_12px_28px_-18px_rgba(58,42,24,0.16)]">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#D9962B] text-[#FFFDF9] px-2.5 py-0.5 text-[10px] font-extrabold">
+                  <Coffee className="h-3 w-3" /> SAWERIA
+                </span>
+                <h3 className="mt-1.5 text-sm font-extrabold text-[#24231F]">Dukung TEMU Tetap Gratis!</h3>
+                <p className="text-[11px] text-[#6A6357] mt-0.5 leading-relaxed">
+                  Traktir kopi lewat Saweria (QRIS, GoPay, OVO, DANA) biar server voice &amp; game makin ngebut.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <a
+                href={SAWERIA_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => playSfx('open', 0.75)}
+                className="flex-1 temu-btn-primary rounded-full py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+              >
+                <Coffee className="h-3.5 w-3.5" /> Traktir Saweria
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowSaweriaModal(true)}
+                className="temu-btn-secondary rounded-full px-3.5 py-2 text-xs font-bold"
+              >
+                QR Code
+              </button>
+            </div>
+
+            {recentDonations.length > 0 && (
+              <div className="pt-2.5 border-t border-[#24231F]/10 space-y-1.5">
+                <div className="text-[11px] font-extrabold text-[#264A3D] flex items-center gap-1">
+                  <Heart className="h-3 w-3 text-[#C96B45]" /> Supporter Terbaru
+                </div>
+                {recentDonations.slice(0, 3).map((d) => (
+                  <div
+                    key={d.id}
+                    className="rounded-xl bg-[#FFFDF9] border border-[#24231F]/8 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#24231F] truncate">{d.donatorName}</span>
+                      <span className="font-extrabold text-[#C96B45] shrink-0">{formatRupiah(d.amount)}</span>
+                    </div>
+                    {d.message && <p className="text-[10px] text-[#6A6357] truncate">“{d.message}”</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="temu-card p-5">
             <div className="flex items-center justify-between mb-3.5">
               <h3 className="text-sm font-bold flex items-center gap-2">

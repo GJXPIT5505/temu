@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck } from 'lucide-react';
+import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck, Coffee } from 'lucide-react';
 import { useTemu, type AppRoute } from '../context/TemuContext';
 import { TemuAvatar, TemuLogo } from './Illustrations';
 import { formatCompactCount } from './OnlineUsersModal';
@@ -25,6 +25,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     friendRequests,
     setShowGuidelines,
     setShowOnlineModal,
+    setShowSaweriaModal,
   } = useTemu();
 
   const pendingReqCount = friendRequests.filter((r) => r.status === 'pending').length;
@@ -34,9 +35,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Serene floating top bar */}
       <header className="sticky top-0 z-30 border-b border-[#24231F]/8 bg-[#FFF7E8]/88 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <button onClick={() => setRoute(user ? 'home' : 'landing')} className="text-left focus:outline-none">
-            <TemuLogo />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={() => setRoute(user ? 'home' : 'landing')} className="text-left focus:outline-none">
+              <TemuLogo />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSaweriaModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF4DC] hover:bg-[#F4C66A] border border-[#E5B85C] px-2.5 py-1 text-[11px] font-extrabold text-[#24231F] whitespace-nowrap shrink-0 transition"
+              title="Dukung TEMU di Saweria"
+            >
+              <Coffee className="h-3.5 w-3.5 text-[#C96B45]" />
+              <span className="hidden sm:inline">Saweria</span>
+            </button>
+          </div>
 
           {/* Desktop Navigation */}
           <nav

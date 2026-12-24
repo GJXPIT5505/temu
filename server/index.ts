@@ -19,6 +19,7 @@ import type {
   RoomOrGameInvite,
   RoomParticipant,
   SafetyReport,
+  SaweriaDonation,
   VoiceRoom,
 } from '../shared/types.ts';
 import { RateLimiter } from './rateLimiter.ts';
@@ -113,6 +114,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     { id: string; fromUserId: string; toUserId: string; status: 'pending' | 'accepted' | 'rejected'; createdAt: number }
   >();
   const directMessagesStore: DirectMessage[] = [];
+  const donationsStore: SaweriaDonation[] = [];
 
   function upsertUserProfile(raw: Record<string, unknown>) {
     const id = String(raw.id ?? raw.userId ?? '').trim();
@@ -494,6 +496,30 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     emitToUser(to, 'social:dm', dm);
     emitToUser(from, 'social:dm', dm);
     res.status(201).json({ invite, message: dm });
+  });
+
+  // ===================== SAWERIA WEBHOOK & SUPPORTERS =====================
+  app.get('/api/saweria/recent', (_req, res) => {
+    res.json({ donations: donationsStore.slice(0, 20) });
+  });
+
+  app.post('/api/saweria/webhook', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const amount = Math.max(0, Math.round(Number(body.amount_raw ?? body.amount ?? 0)));
+    const donatorName = String(body.donator_name ?? body.donatorName ?? 'Anonim').trim().slice(0, 60) || 'Anonim';
+    const message = String(body.message ?? '').trim().slice(0, 240);
+    if (amount <= 0) return res.status(400).json({ error: 'Nominal donasi tidak valid.' });
+    const donation: SaweriaDonation = {
+      id: String(body.id ?? `saw-${crypto.randomUUID().slice(0, 8)}`).slice(0, 64),
+      donatorName,
+      amount,
+      message,
+      createdAt: Date.now(),
+    };
+    donationsStore.unshift(donation);
+    if (donationsStore.length > 50) donationsStore.pop();
+    io.emit('saweria:donation', donation);
+    res.json({ ok: true, donation });
   });
 
   // ===================== REST API =====================

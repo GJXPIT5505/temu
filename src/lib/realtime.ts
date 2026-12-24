@@ -14,6 +14,7 @@ import type {
   RoomOrGameInvite,
   InterestTag,
   SafetyReport,
+  SaweriaDonation,
   UserProfile,
   VoiceRoom,
 } from '../../shared/types';
@@ -347,6 +348,11 @@ export async function sendRoomOrGameInviteApi(payload: {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchRecentDonationsApi(): Promise<SaweriaDonation[]> {
+  const data = await apiFetch<{ donations: SaweriaDonation[] }>('/api/saweria/recent');
+  return data.donations ?? [];
 }
 
 export async function submitSafetyReportApi(payload: {
