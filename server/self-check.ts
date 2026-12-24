@@ -147,6 +147,49 @@ async function runChecks() {
     const initialRoomsData = (await initialRooms.json()) as { rooms: unknown[] };
     assert.equal(initialRoomsData.rooms.length, 0, 'Fresh server must have 0 dummy NPC rooms');
 
+    // 4a-bis. Cross-device Username + Password auth & profile sync check
+    const regAcc = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'budi_temu',
+        password: 'password123',
+        displayName: 'Budi Nusantara',
+        city: 'Bandung',
+        interests: ['Gaming', 'Musik'],
+      }),
+    });
+    assert.equal(regAcc.status, 201, 'Registering new username account must succeed');
+    const regData = (await regAcc.json()) as { user: { id: string; displayName: string; city: string } };
+
+    const dupReg = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'budi_temu', password: 'password123', displayName: 'Dup', city: 'Jakarta' }),
+    });
+    assert.equal(dupReg.status, 409, 'Duplicate username must be rejected');
+
+    const badPass = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'budi_temu', password: 'wrongpassword' }),
+    });
+    assert.equal(badPass.status, 401, 'Wrong password must be rejected');
+
+    const loginSecondDevice = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'budi_temu', password: 'password123' }),
+    });
+    assert.equal(loginSecondDevice.status, 200, 'Login on second device must succeed');
+    const loginData = (await loginSecondDevice.json()) as { user: { id: string; displayName: string; city: string } };
+    assert.equal(loginData.user.id, regData.user.id, 'Second device must receive exact same user ID');
+    assert.equal(loginData.user.city, 'Bandung', 'Second device must receive synced profile city');
+
+    const byId = await fetch(`${base}/api/users/${encodeURIComponent(regData.user.id)}`);
+    const byIdData = (await byId.json()) as { user: { id: string; displayName: string } | null };
+    assert.equal(byIdData.user?.displayName, 'Budi Nusantara', 'GET /api/users/:id must return synced profile');
+
     // 4b. Real user registration, search, friend request, accept & invite flow
     await fetch(`${base}/api/users/upsert`, {
       method: 'POST',

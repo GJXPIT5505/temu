@@ -267,8 +267,38 @@ export async function upsertUserApi(user: UserProfile): Promise<void> {
       avatarColor: user.avatarColor,
       interests: user.interests,
       visibility: user.visibility,
+      stats: user.stats,
     }),
   });
+}
+
+export async function fetchUserByIdApi(userId: string): Promise<UserProfile | null> {
+  const data = await apiFetch<{ user: UserProfile | null }>(`/api/users/${encodeURIComponent(userId)}`);
+  return data.user ?? null;
+}
+
+export async function registerAccountApi(payload: {
+  username: string;
+  password: string;
+  displayName: string;
+  city: string;
+  interests: InterestTag[];
+  avatarSeed?: string;
+  avatarColor?: string;
+}): Promise<UserProfile> {
+  const data = await apiFetch<{ user: UserProfile }>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function loginAccountApi(username: string, password: string): Promise<UserProfile> {
+  const data = await apiFetch<{ user: UserProfile }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+  return data.user;
 }
 
 export async function fetchUsersApi(filters?: {

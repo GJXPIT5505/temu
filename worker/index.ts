@@ -93,6 +93,28 @@ async function timingSafeSecretEqual(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
+async function hashPasswordPbkdf2(password: string, existingSaltHex?: string): Promise<string> {
+  const enc = new TextEncoder();
+  const saltBytes = existingSaltHex
+    ? new Uint8Array(existingSaltHex.match(/.{1,2}/g)!.map((b) => parseInt(b, 16)))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const derived = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100_000, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  const toHex = (arr: Uint8Array) => Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${toHex(saltBytes)}:${toHex(new Uint8Array(derived))}`;
+}
+
+async function verifyPasswordPbkdf2(password: string, stored: string): Promise<boolean> {
+  const [saltHex] = stored.split(':');
+  if (!saltHex) return false;
+  const candidate = await hashPasswordPbkdf2(password, saltHex);
+  return timingSafeSecretEqual(candidate, stored);
+}
+
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bytes = new Uint8Array(6);
@@ -237,7 +259,18 @@ export class TemuHub extends DurableObject<Env> {
           participant_ids TEXT NOT NULL,
           created_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS accounts (
+          username TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
       `);
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN stats TEXT DEFAULT '{}'");
+      } catch {
+        // column already exists
+      }
     });
   }
 
@@ -255,6 +288,7 @@ export class TemuHub extends DurableObject<Env> {
         avatar_color: string;
         interests: string;
         visibility: string;
+        stats: string | null;
       }>('SELECT * FROM users WHERE id = ?', id)
       .toArray();
     const prev = prevRows[0];
@@ -262,7 +296,7 @@ export class TemuHub extends DurableObject<Env> {
     const displayName = String(raw.displayName ?? prev?.display_name ?? 'Teman TEMU').trim().slice(0, 60);
     const city = String(raw.city ?? prev?.city ?? 'Indonesia').trim().slice(0, 60);
     const bio = String(raw.bio ?? prev?.bio ?? '').trim().slice(0, 220);
-    const avatarSeed = String(raw.avatarSeed ?? prev?.avatar_seed ?? id).slice(0, 60);
+    const avatarSeed = String(raw.avatarSeed ?? prev?.avatar_seed ?? id).slice(0, 120);
     const avatarColor = String(raw.avatarColor ?? prev?.avatar_color ?? '#C96B45').slice(0, 24);
     const interests: InterestTag[] = Array.isArray(raw.interests)
       ? (raw.interests.slice(0, 6) as InterestTag[])
@@ -273,10 +307,18 @@ export class TemuHub extends DurableObject<Env> {
       raw.visibility === 'friends' || raw.visibility === 'private'
         ? String(raw.visibility)
         : prev?.visibility ?? 'public';
+    const prevStats = prev?.stats ? (JSON.parse(prev.stats) as Record<string, number>) : {};
+    const rawStats = (raw.stats && typeof raw.stats === 'object' ? (raw.stats as Record<string, number>) : null);
+    const stats = {
+      gamesPlayed: Number(rawStats?.gamesPlayed ?? prevStats.gamesPlayed ?? 0),
+      gamesWon: Number(rawStats?.gamesWon ?? prevStats.gamesWon ?? 0),
+      roomsHosted: Number(rawStats?.roomsHosted ?? prevStats.roomsHosted ?? 0),
+      voiceMinutes: Number(rawStats?.voiceMinutes ?? prevStats.voiceMinutes ?? 0),
+    };
     const now = Date.now();
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO users (id, username, display_name, city, bio, avatar_seed, avatar_color, interests, visibility, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO users (id, username, display_name, city, bio, avatar_seed, avatar_color, interests, visibility, stats, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       username,
       displayName,
@@ -286,9 +328,25 @@ export class TemuHub extends DurableObject<Env> {
       avatarColor,
       JSON.stringify(interests),
       visibility,
+      JSON.stringify(stats),
       now
     );
-    return { id, username, displayName, city, bio, avatarSeed, avatarColor, interests, visibility, updatedAt: now };
+    return {
+      id,
+      username,
+      displayName,
+      city,
+      bio,
+      avatarSeed,
+      avatarColor,
+      interests,
+      visibility,
+      stats,
+      online: true,
+      ageVerified13Plus: true,
+      roomHistory: [],
+      updatedAt: now,
+    };
   }
 
   private getUserById(id: string) {
@@ -303,10 +361,12 @@ export class TemuHub extends DurableObject<Env> {
         avatar_color: string;
         interests: string;
         visibility: string;
+        stats: string | null;
       }>('SELECT * FROM users WHERE id = ?', id)
       .toArray();
     const r = rows[0];
     if (!r) return null;
+    const parsedStats = r.stats ? (JSON.parse(r.stats) as Record<string, number>) : {};
     return {
       id: r.id,
       username: r.username,
@@ -316,7 +376,16 @@ export class TemuHub extends DurableObject<Env> {
       avatarSeed: r.avatar_seed,
       avatarColor: r.avatar_color,
       interests: JSON.parse(r.interests || '[]') as InterestTag[],
-      visibility: r.visibility,
+      visibility: (r.visibility as 'public' | 'friends' | 'private') || 'public',
+      online: true,
+      ageVerified13Plus: true,
+      stats: {
+        gamesPlayed: Number(parsedStats.gamesPlayed ?? 0),
+        gamesWon: Number(parsedStats.gamesWon ?? 0),
+        roomsHosted: Number(parsedStats.roomsHosted ?? 0),
+        voiceMinutes: Number(parsedStats.voiceMinutes ?? 0),
+      },
+      roomHistory: [],
     };
   }
 
@@ -941,6 +1010,95 @@ export class TemuHub extends DurableObject<Env> {
       return jsonResponse({ ok: true, donation }, 200, cors);
     }
 
+    // ---- Cross-Device Account Auth (Username + Password, no Google needed!) ----
+    if (method === 'POST' && path === '/api/auth/register') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const rawUsername = String(body.username ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '');
+      const password = String(body.password ?? '');
+      const displayName = String(body.displayName ?? '').trim().slice(0, 60);
+      if (rawUsername.length < 3 || rawUsername.length > 24) {
+        return jsonResponse({ error: 'Username harus 3–24 karakter (huruf, angka, atau garis bawah _).' }, 400, cors);
+      }
+      if (password.length < 6) {
+        return jsonResponse({ error: 'Kata sandi minimal 6 karakter agar akunmu aman.' }, 400, cors);
+      }
+      if (displayName.length < 2) {
+        return jsonResponse({ error: 'Nama panggilan minimal 2 karakter.' }, 400, cors);
+      }
+      const rl = this.rateLimiter.check(`auth-reg:${rawUsername}`, 5, 60_000);
+      if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak percobaan. Coba sebentar lagi.' }, 429, cors);
+
+      const exists = this.ctx.storage.sql
+        .exec('SELECT user_id FROM accounts WHERE username = ?', rawUsername)
+        .toArray();
+      if (exists.length > 0) {
+        return jsonResponse(
+          { error: `Username @${rawUsername} sudah terdaftar. Silakan masuk di tab Masuk atau pilih username lain.` },
+          409,
+          cors
+        );
+      }
+
+      const userId = `u-${crypto.randomUUID().slice(0, 12)}`;
+      const passwordHash = await hashPasswordPbkdf2(password);
+      this.ctx.storage.sql.exec(
+        'INSERT INTO accounts (username, user_id, password_hash, created_at) VALUES (?, ?, ?, ?)',
+        rawUsername,
+        userId,
+        passwordHash,
+        Date.now()
+      );
+      const city = String(body.city ?? 'Jakarta').trim().slice(0, 60) || 'Jakarta';
+      const user = this.upsertUser({
+        id: userId,
+        username: rawUsername,
+        displayName,
+        city,
+        bio: `Halo dari ${city}! Yuk ngobrol & mabar santuy di TEMU.`,
+        avatarSeed: String(body.avatarSeed ?? rawUsername),
+        avatarColor: String(body.avatarColor ?? '#C96B45'),
+        interests: Array.isArray(body.interests) && body.interests.length > 0 ? body.interests : ['Gaming', 'Random Talk'],
+        visibility: 'public',
+      });
+      this.broadcastPresence();
+      return jsonResponse({ user }, 201, cors);
+    }
+
+    if (method === 'POST' && path === '/api/auth/login') {
+      const body = (await request.json().catch(() => ({}))) as { username?: string; password?: string };
+      const rawUsername = String(body.username ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/^@/, '')
+        .replace(/[^a-z0-9_]/g, '');
+      const password = String(body.password ?? '');
+      if (!rawUsername || !password) {
+        return jsonResponse({ error: 'Masukkan username dan kata sandi.' }, 400, cors);
+      }
+      const rl = this.rateLimiter.check(`auth-login:${rawUsername}`, 10, 60_000);
+      if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak percobaan login. Tunggu 1 menit.' }, 429, cors);
+
+      const rows = this.ctx.storage.sql
+        .exec<{ user_id: string; password_hash: string }>(
+          'SELECT user_id, password_hash FROM accounts WHERE username = ?',
+          rawUsername
+        )
+        .toArray();
+      if (rows.length === 0) {
+        return jsonResponse({ error: 'Username belum terdaftar atau kata sandi salah.' }, 401, cors);
+      }
+      const valid = await verifyPasswordPbkdf2(password, rows[0].password_hash);
+      if (!valid) {
+        return jsonResponse({ error: 'Username belum terdaftar atau kata sandi salah.' }, 401, cors);
+      }
+      const user = this.getUserById(rows[0].user_id);
+      if (!user) return jsonResponse({ error: 'Profil akun tidak ditemukan.' }, 404, cors);
+      return jsonResponse({ user }, 200, cors);
+    }
+
     // ---- Real Users Directory & Social Graph REST API ----
     if (method === 'POST' && path === '/api/users/upsert') {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -948,6 +1106,13 @@ export class TemuHub extends DurableObject<Env> {
       if (!saved) return jsonResponse({ error: 'User ID diperlukan.' }, 400, cors);
       this.broadcastPresence();
       return jsonResponse({ user: saved }, 200, cors);
+    }
+
+    if (method === 'GET' && path.startsWith('/api/users/') && path !== '/api/users/upsert') {
+      const uid = decodeURIComponent(path.slice('/api/users/'.length)).trim();
+      const found = this.getUserById(uid);
+      if (!found) return jsonResponse({ user: null }, 200, cors);
+      return jsonResponse({ user: found }, 200, cors);
     }
 
     if (method === 'GET' && path === '/api/users') {

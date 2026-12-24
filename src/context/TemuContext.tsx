@@ -22,9 +22,12 @@ import {
   fetchRoomsApi,
   fetchServerHealth,
   fetchSocialApi,
+  fetchUserByIdApi,
   fetchUsersApi,
   getSocket,
   joinRoomByCodeApi,
+  loginAccountApi,
+  registerAccountApi,
   removeFriendApi,
   respondFriendRequestApi,
   sendDirectMessageApi,
@@ -88,15 +91,17 @@ interface TemuContextValue {
   // Auth & Profile
   showAuthModal: boolean;
   setShowAuthModal: (open: boolean) => void;
-  loginLocal: (data: {
+  registerAccount: (data: {
     displayName: string;
     username: string;
+    password: string;
     city: string;
     interests: InterestTag[];
     ageVerified13Plus: boolean;
     avatarSeed?: string;
     avatarColor?: string;
-  }) => void;
+  }) => Promise<string | null>;
+  loginAccount: (username: string, password: string) => Promise<string | null>;
   loginSupabaseEmail: (email: string, password: string, mode: 'signin' | 'signup', displayName?: string) => Promise<string | null>;
   loginSupabaseGoogle: () => Promise<string | null>;
   logout: () => Promise<void>;
@@ -358,32 +363,68 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pendingInvite]);
 
-  // Sync Supabase Auth session if configured
+  // Sync Supabase Auth session (Google / Email) & ALWAYS hydrate existing profile from server first!
   useEffect(() => {
     if (!supabase) return;
+    let cancelled = false;
+
+    const hydrateFromSupabaseUser = async (u: { id: string; email?: string; user_metadata?: Record<string, unknown> }) => {
+      if (cancelled) return;
+      setAuthMode('supabase');
+      try {
+        const remote = await fetchUserByIdApi(u.id);
+        if (cancelled) return;
+        if (remote) {
+          setUser((prev) => ({
+            ...remote,
+            roomHistory: prev?.id === u.id ? prev.roomHistory : [],
+          }));
+          setRoute((r) => (r === 'landing' ? 'home' : r));
+          return;
+        }
+      } catch {
+        // offline fallback below
+      }
+
+      if (cancelled) return;
+      const fallback: UserProfile = {
+        id: u.id,
+        username: (u.user_metadata?.username as string) || u.email?.split('@')[0] || 'teman_temu',
+        displayName:
+          (u.user_metadata?.display_name as string) ||
+          (u.user_metadata?.full_name as string) ||
+          u.email?.split('@')[0] ||
+          'Teman TEMU',
+        city: 'Jakarta',
+        bio: 'Senang nongkrong & mabar di TEMU Nusantara!',
+        avatarSeed: u.id,
+        avatarColor: '#C96B45',
+        interests: ['Gaming', 'Random Talk', 'Musik'],
+        online: true,
+        visibility: 'public',
+        ageVerified13Plus: true,
+        stats: { gamesPlayed: 0, gamesWon: 0, roomsHosted: 0, voiceMinutes: 0 },
+        roomHistory: [],
+      };
+      setUser((prev) => (prev?.id === u.id ? prev : fallback));
+      upsertUserApi(fallback).catch(() => {});
+      setRoute((r) => (r === 'landing' ? 'home' : r));
+    };
+
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
-        const u = data.session.user;
-        setAuthMode('supabase');
-        setUser((prev) =>
-          prev ?? {
-            id: u.id,
-            username: (u.user_metadata?.username as string) || u.email?.split('@')[0] || 'teman_temu',
-            displayName: (u.user_metadata?.display_name as string) || u.email?.split('@')[0] || 'Teman TEMU',
-            city: 'Jakarta',
-            bio: 'Senang nongkrong & mabar di TEMU Nusantara!',
-            avatarSeed: u.id,
-            avatarColor: '#C96B45',
-            interests: ['Gaming', 'Random Talk', 'Musik'],
-            online: true,
-            visibility: 'public',
-            ageVerified13Plus: true,
-            stats: { gamesPlayed: 0, gamesWon: 0, roomsHosted: 0, voiceMinutes: 0 },
-            roomHistory: [],
-          }
-        );
+      if (data.session?.user) void hydrateFromSupabaseUser(data.session.user);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' && session?.user) {
+        void hydrateFromSupabaseUser(session.user);
       }
     });
+
+    return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   const refreshRooms = useCallback(async () => {
@@ -574,11 +615,16 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshRooms, refreshUsers, refreshSocial, user, disconnectVoiceSession]);
 
-  // Identify & upsert user profile on login or profile edit
+  // Identify user on socket & pull latest cross-device profile from server without overwriting newer remote edits
+  const syncedUserIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      syncedUserIdRef.current = null;
+      return;
+    }
+    const uid = user.id;
     getSocket().emit('game:identify', {
-      userId: user.id,
+      userId: uid,
       profile: {
         username: user.username,
         displayName: user.displayName,
@@ -590,12 +636,40 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         visibility: user.visibility,
       },
     });
-    upsertUserApi(user)
-      .then(() => {
-        void refreshUsers();
-        void refreshSocial(user.id);
-      })
-      .catch(() => {});
+
+    if (syncedUserIdRef.current !== uid) {
+      syncedUserIdRef.current = uid;
+      fetchUserByIdApi(uid)
+        .then((remote) => {
+          if (remote) {
+            setUser((prev) =>
+              prev && prev.id === uid
+                ? {
+                    ...prev,
+                    username: remote.username,
+                    displayName: remote.displayName,
+                    city: remote.city,
+                    bio: remote.bio,
+                    avatarSeed: remote.avatarSeed,
+                    avatarColor: remote.avatarColor,
+                    interests: remote.interests,
+                    visibility: remote.visibility,
+                    stats: remote.stats ?? prev.stats,
+                  }
+                : prev
+            );
+          } else {
+            return upsertUserApi(user);
+          }
+        })
+        .then(() => {
+          void refreshUsers();
+          void refreshSocial(uid);
+        })
+        .catch(() => {
+          void refreshSocial(uid);
+        });
+    }
   }, [user, refreshUsers, refreshSocial]);
 
   useEffect(() => {
@@ -919,39 +993,58 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pendingInvite, user, joinVoiceRoomByCode]);
 
-  const loginLocal = useCallback(
-    (data: {
+  const registerAccount = useCallback(
+    async (data: {
       displayName: string;
       username: string;
+      password: string;
       city: string;
       interests: InterestTag[];
       ageVerified13Plus: boolean;
       avatarSeed?: string;
       avatarColor?: string;
-    }) => {
-      const colors = ['#C96B45', '#264A3D', '#F4C66A', '#E07A5F'];
-      const id = `u-${Math.random().toString(36).slice(2, 10)}`;
-      const profile: UserProfile = {
-        id,
-        username: data.username.toLowerCase().replace(/[^a-z0-9_]/g, '') || 'teman_temu',
-        displayName: data.displayName.trim() || 'Teman TEMU',
-        city: data.city,
-        bio: `Halo dari ${data.city}! Yuk ngobrol & mabar santuy di TEMU.`,
-        avatarSeed: data.avatarSeed || data.username || id,
-        avatarColor: data.avatarColor || colors[Math.floor(Math.random() * colors.length)],
-        interests: data.interests.length > 0 ? data.interests : ['Gaming', 'Random Talk'],
-        online: true,
-        visibility: 'public',
-        ageVerified13Plus: data.ageVerified13Plus,
-        stats: { gamesPlayed: 0, gamesWon: 0, roomsHosted: 0, voiceMinutes: 0 },
-        roomHistory: [],
-      };
-      setAuthMode('local');
-      setUser(profile);
-      setShowAuthModal(false);
-      if (route === 'landing') setRoute('home');
+    }): Promise<string | null> => {
+      try {
+        const created = await registerAccountApi({
+          username: data.username,
+          password: data.password,
+          displayName: data.displayName,
+          city: data.city,
+          interests: data.interests.length > 0 ? data.interests : ['Gaming', 'Random Talk'],
+          avatarSeed: data.avatarSeed,
+          avatarColor: data.avatarColor,
+        });
+        syncedUserIdRef.current = created.id;
+        setAuthMode('local');
+        setUser(created);
+        setShowAuthModal(false);
+        if (route === 'landing') setRoute('home');
+        void refreshUsers();
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
     },
-    [route]
+    [route, refreshUsers]
+  );
+
+  const loginAccount = useCallback(
+    async (username: string, password: string): Promise<string | null> => {
+      try {
+        const found = await loginAccountApi(username, password);
+        syncedUserIdRef.current = found.id;
+        setAuthMode('local');
+        setUser(found);
+        setShowAuthModal(false);
+        if (route === 'landing') setRoute('home');
+        void refreshUsers();
+        void refreshSocial(found.id);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    },
+    [route, refreshUsers, refreshSocial]
   );
 
   const loginSupabaseEmail = useCallback(
@@ -1029,22 +1122,30 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   }, [disconnectVoiceSession]);
 
   const updateProfile = useCallback((patch: Partial<UserProfile>) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
-  }, []);
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      upsertUserApi(next)
+        .then(() => void refreshUsers())
+        .catch(() => {});
+      return next;
+    });
+  }, [refreshUsers]);
 
   const recordGameResult = useCallback((won: boolean) => {
-    setUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            stats: {
-              ...prev.stats,
-              gamesPlayed: prev.stats.gamesPlayed + 1,
-              gamesWon: prev.stats.gamesWon + (won ? 1 : 0),
-            },
-          }
-        : prev
-    );
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        stats: {
+          ...prev.stats,
+          gamesPlayed: prev.stats.gamesPlayed + 1,
+          gamesWon: prev.stats.gamesWon + (won ? 1 : 0),
+        },
+      };
+      upsertUserApi(next).catch(() => {});
+      return next;
+    });
   }, []);
 
   // Real Social Actions
@@ -1306,7 +1407,8 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         closeGame,
         showAuthModal,
         setShowAuthModal,
-        loginLocal,
+        registerAccount,
+        loginAccount,
         loginSupabaseEmail,
         loginSupabaseGoogle,
         logout,

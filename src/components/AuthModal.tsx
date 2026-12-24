@@ -1,21 +1,34 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { X, Mail, Sparkles, AlertCircle } from 'lucide-react';
+import { X, Mail, Sparkles, AlertCircle, LogIn, Lock, Smartphone } from 'lucide-react';
 import { INDONESIAN_CITIES, INTEREST_TAGS, type InterestTag } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
 import { AVATAR_PRESETS, TemuLogo } from './Illustrations';
 import { AvatarCustomizer } from './AvatarCustomizer';
 
 export function AuthModal() {
-  const { showAuthModal, setShowAuthModal, loginLocal, loginSupabaseEmail, loginSupabaseGoogle, setShowGuidelines } =
-    useTemu();
-  const [tab, setTab] = useState<'register' | 'google'>('register');
+  const {
+    showAuthModal,
+    setShowAuthModal,
+    registerAccount,
+    loginAccount,
+    loginSupabaseEmail,
+    loginSupabaseGoogle,
+    setShowGuidelines,
+  } = useTemu();
+
+  const [tab, setTab] = useState<'login' | 'register'>('login');
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
 
-  // Daftar Baru (profil lengkap + avatar custom)
+  // Login dengan Username + Kata Sandi (lintas HP/Laptop/iPad tanpa Google!)
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+
+  // Daftar Baru (tersimpan di server — bisa login dari perangkat mana saja!)
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
+  const [regPassword, setRegPassword] = useState('');
   const [city, setCity] = useState<string>('Yogyakarta');
   const [avatarSeed, setAvatarSeed] = useState<string>(AVATAR_PRESETS[0].seed);
   const [avatarColor, setAvatarColor] = useState<string>(AVATAR_PRESETS[0].color);
@@ -36,34 +49,56 @@ export function AuthModal() {
     );
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleUsernameLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!loginUsername.trim() || !loginPassword) {
+      setError('Masukkan username dan kata sandimu.');
+      return;
+    }
+    setLoading(true);
+    const err = await loginAccount(loginUsername, loginPassword);
+    setLoading(false);
+    if (err) setError(err);
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!displayName.trim() || displayName.trim().length < 2) {
       setError('Masukkan nama panggilan minimal 2 karakter.');
       return;
     }
+    const cleanUser = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (cleanUser.length < 3) {
+      setError('Username minimal 3 karakter (huruf, angka, atau garis bawah _) supaya bisa dipakai login di HP/Laptop.');
+      return;
+    }
+    if (regPassword.length < 6) {
+      setError('Kata sandi minimal 6 karakter.');
+      return;
+    }
     if (!ageConfirmed) {
       setError('Konfirmasi usia 13+ dan Pedoman Komunitas diperlukan untuk keamanan bersama.');
       return;
     }
-    loginLocal({
+    setLoading(true);
+    const err = await registerAccount({
       displayName: displayName.trim(),
-      username: username.trim() || displayName.trim().toLowerCase().replace(/\s+/g, '_'),
+      username: cleanUser,
+      password: regPassword,
       city,
       interests,
       ageVerified13Plus: ageConfirmed,
       avatarSeed,
       avatarColor,
     });
+    setLoading(false);
+    if (err) setError(err);
   };
 
   const handleGoogle = async () => {
     setError(null);
-    if (!ageConfirmed) {
-      setError('Mohon centang konfirmasi usia 13+ terlebih dahulu sebelum masuk.');
-      return;
-    }
     const err = await loginSupabaseGoogle();
     if (err) setError(err);
   };
@@ -71,10 +106,6 @@ export function AuthModal() {
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!ageConfirmed) {
-      setError('Mohon konfirmasi usia 13+ dan setujui Pedoman Komunitas TEMU.');
-      return;
-    }
     setLoading(true);
     const err = await loginSupabaseEmail(email, password, emailMode, displayName);
     setLoading(false);
@@ -82,11 +113,11 @@ export function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24231F]/60 backdrop-blur-xs p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24231F]/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto">
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative w-full max-w-lg rounded-[2rem] bg-[#FFFDF9] border border-[#24231F]/10 shadow-[0_30px_80px_-24px_rgba(36,35,31,0.35)] p-6 sm:p-7 my-8 max-h-[92vh] overflow-y-auto"
+        className="relative w-full max-w-lg rounded-[2rem] bg-[#FFFDF9] border border-[#24231F]/10 shadow-[0_30px_80px_-24px_rgba(36,35,31,0.35)] p-5 sm:p-7 my-6 max-h-[92vh] overflow-y-auto"
       >
         <button
           onClick={() => setShowAuthModal(false)}
@@ -98,12 +129,24 @@ export function AuthModal() {
 
         <TemuLogo />
         <h2 className="mt-4 text-2xl font-extrabold text-[#24231F]">Masuk ke TEMU</h2>
-        <p className="text-sm text-[#5C574D] mt-1">
-          Teman jauh, serasa dekat. Bukan aplikasi dating — murni nongkrong, voice chat & mabar sehat.
+        <p className="text-xs sm:text-sm text-[#5C574D] mt-1">
+          Akunmu otomatis tersinkronisasi di <strong>Laptop, HP, dan iPad</strong> — baik pakai Username maupun Google.
         </p>
 
-        {/* 2 Pilihan Bersih: Daftar Baru | Login dengan Google */}
+        {/* 2 Tab Bersih: Masuk | Daftar Baru */}
         <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#F6E9D2] p-1 border border-[#24231F]/15">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('login');
+              setError(null);
+            }}
+            className={`rounded-xl py-2.5 text-xs font-extrabold transition ${
+              tab === 'login' ? 'bg-[#264A3D] text-[#FFF7E8] shadow-xs' : 'text-[#24231F] hover:bg-[#FFF7E8]/60'
+            }`}
+          >
+            Masuk Akun
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -116,18 +159,6 @@ export function AuthModal() {
           >
             Daftar Baru
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('google');
-              setError(null);
-            }}
-            className={`rounded-xl py-2.5 text-xs font-extrabold transition ${
-              tab === 'google' ? 'bg-[#264A3D] text-[#FFF7E8] shadow-xs' : 'text-[#24231F] hover:bg-[#FFF7E8]/60'
-            }`}
-          >
-            Login dengan Google
-          </button>
         </div>
 
         {error && (
@@ -137,135 +168,53 @@ export function AuthModal() {
           </div>
         )}
 
-        {tab === 'register' ? (
-          <form onSubmit={handleRegisterSubmit} className="mt-4 space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {tab === 'login' ? (
+          <div className="mt-4 space-y-4">
+            {/* Cross-device Username + Password Login (No Google required!) */}
+            <form onSubmit={handleUsernameLogin} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold mb-1">Nama Panggilan *</label>
+                <label className="block text-xs font-bold mb-1">Username TEMU</label>
                 <input
                   type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="cth: Raka Senja"
-                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  placeholder="cth: raka_jogja"
+                  autoComplete="username"
                   required
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">Username</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="raka_jogja"
                   className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
                 />
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold mb-1">Kota Asal / Domisili (Seluruh Indonesia)</label>
-              <select
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
-              >
-                {INDONESIAN_CITIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <AvatarCustomizer
-              seed={avatarSeed}
-              color={avatarColor}
-              name={displayName || 'Teman TEMU'}
-              compact
-              onChange={(nextSeed, nextColor) => {
-                setAvatarSeed(nextSeed);
-                setAvatarColor(nextColor);
-              }}
-            />
-
-            <div>
-              <label className="block text-xs font-bold mb-1.5">Pilih Minat (maks 5)</label>
-              <div className="flex flex-wrap gap-1.5">
-                {INTEREST_TAGS.map((tag) => {
-                  const selected = interests.includes(tag);
-                  return (
-                    <button
-                      type="button"
-                      key={tag}
-                      onClick={() => toggleInterest(tag)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold border transition ${
-                        selected
-                          ? 'bg-[#F4C66A] text-[#24231F] border-[#24231F]'
-                          : 'bg-white text-[#5C574D] border-[#24231F]/20 hover:border-[#24231F]/50'
-                      }`}
-                    >
-                      #{tag}
-                    </button>
-                  );
-                })}
+              <div>
+                <label className="block text-xs font-bold mb-1">Kata Sandi</label>
+                <input
+                  type="password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Kata sandi akunmu"
+                  autoComplete="current-password"
+                  required
+                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                />
               </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full temu-btn-primary rounded-2xl py-3 text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <LogIn className="h-4 w-4" />
+                {loading ? 'Masuk…' : 'Masuk dengan Username'}
+              </button>
+            </form>
+
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-[#24231F]/12 w-full" />
+              <span className="absolute bg-[#FFFDF9] px-3 text-[11px] font-bold text-[#6A6357]">atau</span>
             </div>
-
-            <label className="flex items-start gap-2.5 rounded-xl bg-[#FFF7E8] border border-[#24231F]/15 p-3 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ageConfirmed}
-                onChange={(e) => setAgeConfirmed(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-[#264A3D]"
-              />
-              <span className="text-[#5C574D]">
-                Saya berusia <strong>13 tahun ke atas</strong> dan setuju mengikuti{' '}
-                <button
-                  type="button"
-                  onClick={() => setShowGuidelines(true)}
-                  className="underline font-bold text-[#264A3D]"
-                >
-                  Pedoman Komunitas TEMU
-                </button>{' '}
-                (anti-bully, bukan aplikasi dating, izin mikrofon eksplisit).
-              </span>
-            </label>
-
-            <button
-              type="submit"
-              className="w-full temu-btn-primary rounded-2xl py-3 text-sm font-extrabold flex items-center justify-center gap-2"
-            >
-              <Sparkles className="h-4 w-4" />
-              Daftar & Mulai Nongkrong
-            </button>
-          </form>
-        ) : (
-          <div className="mt-5 space-y-4">
-            <label className="flex items-start gap-2.5 rounded-xl bg-[#FFF7E8] border border-[#24231F]/15 p-3 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ageConfirmed}
-                onChange={(e) => setAgeConfirmed(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-[#264A3D]"
-              />
-              <span className="text-[#5C574D]">
-                Saya berusia <strong>13+</strong> dan menyetujui{' '}
-                <button
-                  type="button"
-                  onClick={() => setShowGuidelines(true)}
-                  className="underline font-bold text-[#264A3D]"
-                >
-                  Pedoman Komunitas TEMU
-                </button>
-                .
-              </span>
-            </label>
 
             <button
               type="button"
               onClick={handleGoogle}
-              className="w-full rounded-2xl bg-white border-[1.5px] border-[#24231F]/25 hover:border-[#24231F] hover:bg-[#FFF7E8] py-3.5 px-4 text-sm font-extrabold text-[#24231F] flex items-center justify-center gap-2.5 shadow-xs transition"
+              className="w-full rounded-2xl bg-white border-[1.5px] border-[#24231F]/25 hover:border-[#24231F] hover:bg-[#FFF7E8] py-3 px-4 text-sm font-extrabold text-[#24231F] flex items-center justify-center gap-2.5 shadow-xs transition"
             >
               <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -288,19 +237,18 @@ export function AuthModal() {
               Lanjutkan dengan Google
             </button>
 
-            <div className="relative flex items-center justify-center">
-              <div className="border-t border-[#24231F]/12 w-full" />
+            <div className="text-center">
               <button
                 type="button"
                 onClick={() => setShowEmailForm((v) => !v)}
-                className="absolute bg-[#FFFDF9] px-3 text-[11px] font-bold text-[#6A6357] hover:text-[#264A3D]"
+                className="text-[11px] font-bold text-[#6A6357] hover:text-[#264A3D] underline"
               >
-                {showEmailForm ? 'Sembunyikan login email' : 'atau masuk pakai Email'}
+                {showEmailForm ? 'Sembunyikan login email' : 'Masuk pakai Email Supabase'}
               </button>
             </div>
 
             {showEmailForm && (
-              <form onSubmit={handleEmailSubmit} className="space-y-3 pt-1">
+              <form onSubmit={handleEmailSubmit} className="space-y-3 pt-1 border-t border-[#24231F]/10">
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -363,7 +311,7 @@ export function AuthModal() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full temu-btn-primary rounded-2xl py-2.5 text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
+                  className="w-full temu-btn-forest rounded-2xl py-2.5 text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   <Mail className="h-4 w-4" />
                   {loading ? 'Memproses…' : emailMode === 'signin' ? 'Masuk dengan Email' : 'Daftar dengan Email'}
@@ -371,6 +319,136 @@ export function AuthModal() {
               </form>
             )}
           </div>
+        ) : (
+          <form onSubmit={handleRegisterSubmit} className="mt-4 space-y-3.5">
+            <div className="rounded-xl bg-[#E9F2EC] border border-[#264A3D]/20 px-3 py-2 text-[11px] font-semibold text-[#264A3D] flex items-center gap-2">
+              <Smartphone className="h-4 w-4 shrink-0" />
+              <span>Gunakan Username &amp; Kata Sandi ini nanti untuk login akun yang sama di HP, Laptop, atau iPad!</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">Nama Panggilan *</label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="cth: Raka Senja"
+                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Username Unik *</label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                  placeholder="raka_jogja"
+                  minLength={3}
+                  maxLength={24}
+                  required
+                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  <Lock className="h-3 w-3 inline mr-1" />
+                  Kata Sandi * (min 6)
+                </label>
+                <input
+                  type="password"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  minLength={6}
+                  autoComplete="new-password"
+                  required
+                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Kota Asal / Domisili</label>
+                <select
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full rounded-xl bg-white border-[1.5px] border-[#24231F]/25 px-3 py-2 text-sm focus:border-[#C96B45] focus:outline-none"
+                >
+                  {INDONESIAN_CITIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <AvatarCustomizer
+              seed={avatarSeed}
+              color={avatarColor}
+              name={displayName || 'Teman TEMU'}
+              compact
+              onChange={(nextSeed, nextColor) => {
+                setAvatarSeed(nextSeed);
+                setAvatarColor(nextColor);
+              }}
+            />
+
+            <div>
+              <label className="block text-xs font-bold mb-1.5">Pilih Minat (maks 5)</label>
+              <div className="flex flex-wrap gap-1.5">
+                {INTEREST_TAGS.map((tag) => {
+                  const selected = interests.includes(tag);
+                  return (
+                    <button
+                      type="button"
+                      key={tag}
+                      onClick={() => toggleInterest(tag)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold border transition ${
+                        selected
+                          ? 'bg-[#F4C66A] text-[#24231F] border-[#24231F]'
+                          : 'bg-white text-[#5C574D] border-[#24231F]/20 hover:border-[#24231F]/50'
+                      }`}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl bg-[#FFF7E8] border border-[#24231F]/15 p-3 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ageConfirmed}
+                onChange={(e) => setAgeConfirmed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#264A3D]"
+              />
+              <span className="text-[#5C574D]">
+                Saya berusia <strong>13 tahun ke atas</strong> dan setuju mengikuti{' '}
+                <button
+                  type="button"
+                  onClick={() => setShowGuidelines(true)}
+                  className="underline font-bold text-[#264A3D]"
+                >
+                  Pedoman Komunitas TEMU
+                </button>{' '}
+                (anti-bully, bukan aplikasi dating, izin mikrofon eksplisit).
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full temu-btn-primary rounded-2xl py-3 text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              <Sparkles className="h-4 w-4" />
+              {loading ? 'Membuat Akun…' : 'Daftar & Mulai Nongkrong'}
+            </button>
+          </form>
         )}
       </motion.div>
     </div>

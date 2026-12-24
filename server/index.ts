@@ -60,6 +60,22 @@ export function isLiveKitConfigured(): boolean {
   );
 }
 
+function hashPasswordNode(password: string, existingSaltHex?: string): string {
+  const salt = existingSaltHex ? Buffer.from(existingSaltHex, 'hex') : crypto.randomBytes(16);
+  const derived = crypto.pbkdf2Sync(password, salt, 100_000, 32, 'sha256');
+  return `${salt.toString('hex')}:${derived.toString('hex')}`;
+}
+
+function verifyPasswordNode(password: string, stored: string): boolean {
+  const [saltHex] = stored.split(':');
+  if (!saltHex) return false;
+  const candidate = hashPasswordNode(password, saltHex);
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(stored);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
@@ -116,9 +132,11 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       avatarColor: string;
       interests: InterestTag[];
       visibility: 'public' | 'friends' | 'private';
+      stats: { gamesPlayed: number; gamesWon: number; roomsHosted: number; voiceMinutes: number };
       updatedAt: number;
     }
   >();
+  const accountsStore = new Map<string, { username: string; userId: string; passwordHash: string; createdAt: number }>();
   const friendships = new Map<string, Set<string>>();
   const friendRequestsStore = new Map<
     string,
@@ -132,13 +150,14 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     const id = String(raw.id ?? raw.userId ?? '').trim();
     if (!id) return null;
     const prev = userDirectory.get(id);
+    const rawStats = raw.stats && typeof raw.stats === 'object' ? (raw.stats as Record<string, number>) : null;
     const entry = {
       id,
       username: String(raw.username ?? prev?.username ?? 'teman_temu').trim().slice(0, 32),
       displayName: String(raw.displayName ?? prev?.displayName ?? 'Teman TEMU').trim().slice(0, 60),
       city: String(raw.city ?? prev?.city ?? 'Indonesia').trim().slice(0, 60),
       bio: String(raw.bio ?? prev?.bio ?? '').trim().slice(0, 220),
-      avatarSeed: String(raw.avatarSeed ?? prev?.avatarSeed ?? id).slice(0, 60),
+      avatarSeed: String(raw.avatarSeed ?? prev?.avatarSeed ?? id).slice(0, 120),
       avatarColor: String(raw.avatarColor ?? prev?.avatarColor ?? '#C96B45').slice(0, 24),
       interests: Array.isArray(raw.interests)
         ? (raw.interests.slice(0, 6) as InterestTag[])
@@ -147,10 +166,16 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
         raw.visibility === 'friends' || raw.visibility === 'private'
           ? (raw.visibility as 'friends' | 'private')
           : prev?.visibility ?? 'public',
+      stats: {
+        gamesPlayed: Number(rawStats?.gamesPlayed ?? prev?.stats.gamesPlayed ?? 0),
+        gamesWon: Number(rawStats?.gamesWon ?? prev?.stats.gamesWon ?? 0),
+        roomsHosted: Number(rawStats?.roomsHosted ?? prev?.stats.roomsHosted ?? 0),
+        voiceMinutes: Number(rawStats?.voiceMinutes ?? prev?.stats.voiceMinutes ?? 0),
+      },
       updatedAt: Date.now(),
     };
     userDirectory.set(id, entry);
-    return entry;
+    return { ...entry, online: true, ageVerified13Plus: true, roomHistory: [] };
   }
 
   function getOnlineUserMap(): Map<string, { activity: 'online' | 'in-room' | 'playing'; activeGameId: GameId | null }> {
@@ -326,12 +351,81 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     return { ok: false, error: 'Room ini bersifat Private. Masukkan kode room yang benar.' };
   }
 
+  // ===================== CROSS-DEVICE ACCOUNT AUTH (NO GOOGLE NEEDED) =====================
+  app.post('/api/auth/register', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawUsername = String(body.username ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '');
+    const password = String(body.password ?? '');
+    const displayName = String(body.displayName ?? '').trim().slice(0, 60);
+    if (rawUsername.length < 3 || rawUsername.length > 24) {
+      return res.status(400).json({ error: 'Username harus 3–24 karakter (huruf, angka, atau garis bawah _).' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Kata sandi minimal 6 karakter agar akunmu aman.' });
+    }
+    if (displayName.length < 2) {
+      return res.status(400).json({ error: 'Nama panggilan minimal 2 karakter.' });
+    }
+    if (accountsStore.has(rawUsername)) {
+      return res.status(409).json({
+        error: `Username @${rawUsername} sudah terdaftar. Silakan masuk di tab Masuk atau pilih username lain.`,
+      });
+    }
+    const userId = `u-${crypto.randomUUID().slice(0, 12)}`;
+    accountsStore.set(rawUsername, {
+      username: rawUsername,
+      userId,
+      passwordHash: hashPasswordNode(password),
+      createdAt: Date.now(),
+    });
+    const city = String(body.city ?? 'Jakarta').trim().slice(0, 60) || 'Jakarta';
+    const user = upsertUserProfile({
+      id: userId,
+      username: rawUsername,
+      displayName,
+      city,
+      bio: `Halo dari ${city}! Yuk ngobrol & mabar santuy di TEMU.`,
+      avatarSeed: String(body.avatarSeed ?? rawUsername),
+      avatarColor: String(body.avatarColor ?? '#C96B45'),
+      interests: Array.isArray(body.interests) && body.interests.length > 0 ? body.interests : ['Gaming', 'Random Talk'],
+      visibility: 'public',
+    });
+    broadcastPresence();
+    res.status(201).json({ user });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const rawUsername = String(req.body?.username ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/^@/, '')
+      .replace(/[^a-z0-9_]/g, '');
+    const password = String(req.body?.password ?? '');
+    if (!rawUsername || !password) return res.status(400).json({ error: 'Masukkan username dan kata sandi.' });
+    const acc = accountsStore.get(rawUsername);
+    if (!acc || !verifyPasswordNode(password, acc.passwordHash)) {
+      return res.status(401).json({ error: 'Username belum terdaftar atau kata sandi salah.' });
+    }
+    const prof = userDirectory.get(acc.userId);
+    if (!prof) return res.status(404).json({ error: 'Profil akun tidak ditemukan.' });
+    res.json({ user: { ...prof, online: true, ageVerified13Plus: true, roomHistory: [] } });
+  });
+
   // ===================== REAL USERS, ONLINE & FRIENDS REST API =====================
   app.post('/api/users/upsert', (req, res) => {
     const saved = upsertUserProfile((req.body ?? {}) as Record<string, unknown>);
     if (!saved) return res.status(400).json({ error: 'User ID diperlukan.' });
     broadcastPresence();
     res.json({ user: saved });
+  });
+
+  app.get('/api/users/:id', (req, res) => {
+    const prof = userDirectory.get(String(req.params.id ?? '').trim());
+    if (!prof) return res.json({ user: null });
+    res.json({ user: { ...prof, online: true, ageVerified13Plus: true, roomHistory: [] } });
   });
 
   app.get('/api/users', (req, res) => {
