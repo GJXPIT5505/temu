@@ -265,7 +265,7 @@ export function GamesPage() {
       </div>
 
       {/* ANGIE-STYLE VISUAL-FIRST 30-GAME GRID (Pastel Framed Cards + Circular Play Button!) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
         {filtered.map((game) => {
           const theme = CARD_THEME[game.accent];
           const ribbon = POPULAR_RIBBONS[game.id];
@@ -759,8 +759,8 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
       {/* START SCREEN & INSTRUCTIONS */}
       {phase === 'start' && (
-        <div className="temu-card p-6 sm:p-8 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+        <div className="temu-card p-4 sm:p-8 space-y-5 sm:space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 items-center">
             <div className="md:col-span-5">
               <GameIllustration gameId={meta.id} accent={meta.accent} />
             </div>
@@ -773,9 +773,9 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
                   <Music2 className="h-3 w-3" /> {defaultBgm.title}
                 </span>
               </div>
-              <h1 className="mt-3 text-3xl sm:text-4xl font-extrabold tracking-tight">{meta.title}</h1>
+              <h1 className="mt-3 text-2xl sm:text-4xl font-extrabold tracking-tight">{meta.title}</h1>
               <p className="mt-1.5 text-sm font-semibold text-[#264A3D]">{meta.tagline}</p>
-              <p className="mt-2 text-sm text-[#6A6357] leading-relaxed">{meta.description}</p>
+              <p className="mt-2 text-xs sm:text-sm text-[#6A6357] leading-relaxed">{meta.description}</p>
             </div>
           </div>
 
@@ -788,14 +788,14 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
             </ol>
           </div>
 
-          {/* Session Length / Stage Count Picker (Cepat / Sedang / Panjang) */}
+          {/* Session Length / Stage Count Picker (Responsive: 1 col on mobile, 3 cols on tablet/desktop!) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#264A3D]">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#264A3D]">
                 Pilih Panjang Sesi &amp; Jumlah Stage (Soal Selalu Diacak!)
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(['short', 'medium', 'long'] as const).map((len) => {
                 const info = SESSION_LENGTH_META[len];
                 const active = sessionLength === len;
@@ -807,23 +807,25 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
                       playSfx('pop', 0.7);
                       setSessionLength(len);
                     }}
-                    className={`rounded-2xl p-3 text-left border-2 transition ${
+                    className={`rounded-2xl p-3.5 text-left border-2 transition ${
                       active
                         ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D] shadow-sm'
                         : 'bg-[#FFFDF9] text-[#24231F] border-[#24231F]/10 hover:border-[#C96B45]/50'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-extrabold">{info.label}</span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap shrink-0 ${
                           active ? 'bg-[#F4C66A] text-[#24231F]' : 'bg-[#FFF7E8] text-[#6A6357]'
                         }`}
                       >
                         {info.badge}
                       </span>
                     </div>
-                    <p className={`mt-1 text-[11px] ${active ? 'text-[#FFFDF9]/80' : 'text-[#6A6357]'}`}>{info.desc}</p>
+                    <p className={`mt-1 text-[11px] leading-snug ${active ? 'text-[#FFFDF9]/80' : 'text-[#6A6357]'}`}>
+                      {info.desc}
+                    </p>
                   </button>
                 );
               })}

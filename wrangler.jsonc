@@ -25,6 +25,6 @@
     }
   ],
   "vars": {
-    "CLIENT_ORIGIN": "https://temu-dy6.pages.dev,http://localhost:5173"
+    "CLIENT_ORIGIN": "https://temukuy.my.id,https://www.temukuy.my.id,https://temu-dy6.pages.dev,http://localhost:5173"
   }
 }

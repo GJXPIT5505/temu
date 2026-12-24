@@ -32,7 +32,16 @@ const ALLOWED_ORIGINS = (process.env.CLIENT_ORIGIN ?? 'http://localhost:5173')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
-const CORS_ORIGINS = Array.from(new Set([...ALLOWED_ORIGINS, 'http://localhost:5173', 'http://127.0.0.1:5173']));
+const CORS_ORIGINS = Array.from(
+  new Set([
+    ...ALLOWED_ORIGINS,
+    'https://temukuy.my.id',
+    'https://www.temukuy.my.id',
+    'https://temu-dy6.pages.dev',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ])
+);
 const ADMIN_KEY = process.env.ADMIN_KEY?.trim() || 'TEMU-ADMIN-2026';
 
 function isValidAdminKey(provided: string | undefined): boolean {

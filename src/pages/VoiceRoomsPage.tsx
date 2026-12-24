@@ -154,9 +154,9 @@ export function VoiceRoomsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <form onSubmit={handleJoinByCode} className="flex items-center gap-1.5">
-            <div className="relative">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+          <form onSubmit={handleJoinByCode} className="flex items-center gap-1.5 flex-1 sm:flex-initial">
+            <div className="relative flex-1 sm:flex-initial">
               <KeyRound className="h-3.5 w-3.5 text-[#5C574D] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -164,10 +164,10 @@ export function VoiceRoomsPage() {
                 onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                 placeholder="Kode Room (cth. KOPI01)"
                 maxLength={8}
-                className="w-44 rounded-xl bg-white border-[1.5px] border-[#24231F]/25 pl-8 pr-3 py-2 text-xs font-bold uppercase focus:outline-none focus:border-[#C96B45]"
+                className="w-full sm:w-44 rounded-xl bg-white border-[1.5px] border-[#24231F]/25 pl-8 pr-3 py-2 text-xs font-bold uppercase focus:outline-none focus:border-[#C96B45]"
               />
             </div>
-            <button type="submit" className="temu-btn-secondary rounded-xl px-3.5 py-2 text-xs font-extrabold">
+            <button type="submit" className="temu-btn-secondary rounded-xl px-3.5 py-2 text-xs font-extrabold shrink-0">
               Gabung Kode
             </button>
           </form>

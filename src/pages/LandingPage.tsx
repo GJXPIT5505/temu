@@ -136,10 +136,10 @@ export function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FFF7E8] text-[#24231F]">
+    <div className="min-h-screen bg-[#FFF7E8] text-[#24231F] overflow-x-hidden pb-20 lg:pb-0">
       {/* Floating Gen-Z Editorial Header */}
-      <header className="sticky top-0 z-30 border-b border-[#24231F]/6 bg-[#FFF7E8]/85 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-4 sm:px-8 h-16 sm:h-18 flex items-center justify-between">
+      <header className="sticky top-0 z-30 border-b border-[#24231F]/6 bg-[#FFF7E8]/90 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl px-3 sm:px-8 h-14 sm:h-18 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <TemuLogo />
             <button

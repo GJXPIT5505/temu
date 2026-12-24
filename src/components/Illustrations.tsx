@@ -2,9 +2,9 @@ import React from 'react';
 
 export function TemuLogo({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="inline-flex items-center gap-2.5 select-none">
-      <div className="relative flex h-9 w-9 items-center justify-center rounded-2xl bg-[#264A3D] shadow-[0_6px_14px_-6px_rgba(38,74,61,0.55)]">
-        <svg viewBox="0 0 36 36" className="h-5 w-5" fill="none" aria-hidden="true">
+    <div className="inline-flex items-center gap-2 sm:gap-2.5 select-none shrink-0">
+      <div className="relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-2xl bg-[#264A3D] shadow-[0_6px_14px_-6px_rgba(38,74,61,0.55)] shrink-0">
+        <svg viewBox="0 0 36 36" className="h-4 w-4 sm:h-5 sm:w-5" fill="none" aria-hidden="true">
           <circle cx="13.5" cy="17.5" r="6.8" fill="#F4C66A" />
           <circle cx="22.5" cy="17.5" r="6.8" fill="#C96B45" />
           <path d="M18 12.2a6.8 6.8 0 0 0 0 10.6 6.8 6.8 0 0 0 0-10.6Z" fill="#FFF7E8" />
@@ -13,8 +13,8 @@ export function TemuLogo({ compact = false }: { compact?: boolean }) {
       </div>
       {!compact && (
         <div className="leading-none">
-          <span className="block text-[19px] font-extrabold tracking-tight text-[#24231F]">temu</span>
-          <span className="block text-[10px] font-medium tracking-wide text-[#6A6357] mt-0.5">
+          <span className="block text-[17px] sm:text-[19px] font-extrabold tracking-tight text-[#24231F]">temu</span>
+          <span className="hidden sm:block text-[10px] font-medium tracking-wide text-[#6A6357] mt-0.5 whitespace-nowrap">
             teman jauh, serasa dekat
           </span>
         </div>

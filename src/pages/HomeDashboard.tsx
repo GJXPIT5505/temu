@@ -72,37 +72,37 @@ export function HomeDashboard() {
   const featuredGames = GAMES_CATALOG.filter((g) => g.featured);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {/* Warm Cozy Greeting Banner with Cute Si Temu Mascot */}
-      <section className="rounded-[2rem] bg-[#FFFDF9] border border-[#24231F]/8 shadow-[0_20px_50px_-28px_rgba(58,42,24,0.18)] p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      <section className="rounded-[1.75rem] sm:rounded-[2rem] bg-[#FFFDF9] border border-[#24231F]/8 shadow-[0_20px_50px_-28px_rgba(58,42,24,0.18)] p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-center">
         <div className="lg:col-span-7 space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF7E8] border border-[#24231F]/10 pl-1.5 pr-3.5 py-1 text-[11px] font-semibold text-[#6A6357]">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF7E8] border border-[#24231F]/10 pl-1.5 pr-3.5 py-1 text-[11px] font-semibold text-[#6A6357] max-w-full">
             <img
               src="/illustrations/temu-mascot.jpg"
               alt="Si Temu"
-              className="h-5 w-5 rounded-full object-cover"
+              className="h-5 w-5 rounded-full object-cover shrink-0"
             />
-            <span>Teman Jauh, Serasa Dekat · {user?.city ?? 'Nusantara'}</span>
+            <span className="truncate">Teman Jauh, Serasa Dekat · {user?.city ?? 'Nusantara'}</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.12] text-[#24231F]">
+          <h1 className="text-[26px] sm:text-4xl font-extrabold tracking-tight leading-[1.15] text-[#24231F]">
             Halo, {user?.displayName ?? 'Teman TEMU'}.{' '}
             <span className="font-editorial italic font-normal text-[#C96B45]">{vibe.greetingQuestion}</span>
           </h1>
-          <p className="text-sm text-[#6A6357] leading-relaxed max-w-xl">
+          <p className="text-xs sm:text-sm text-[#6A6357] leading-relaxed max-w-xl">
             Ada {rooms.length} Voice Room yang lagi hangat, 30 game interaktif ber-backsound seru buat mabar, dan
             teman-teman dari seluruh Indonesia.
           </p>
-          <div className="flex flex-wrap gap-3 pt-2">
+          <div className="flex flex-wrap gap-2.5 pt-1.5">
             <button
               onClick={() => setRoute('rooms')}
-              className="temu-btn-primary rounded-full px-6 py-2.5 text-xs font-bold inline-flex items-center gap-2"
+              className="temu-btn-primary rounded-full px-5 sm:px-6 py-2.5 text-xs font-bold inline-flex items-center gap-2"
             >
               <Mic className="h-4 w-4" />
               Masuk Voice Room
             </button>
             <button
               onClick={() => setRoute('games')}
-              className="temu-btn-secondary rounded-full px-6 py-2.5 text-xs font-semibold inline-flex items-center gap-2"
+              className="temu-btn-secondary rounded-full px-5 sm:px-6 py-2.5 text-xs font-semibold inline-flex items-center gap-2"
             >
               <Gamepad2 className="h-4 w-4 text-[#264A3D]" />
               Lihat 30 Games
@@ -111,7 +111,7 @@ export function HomeDashboard() {
         </div>
 
         <div className="lg:col-span-5">
-          <div className="rounded-3xl bg-[#FFFBEF] border-2 border-[#F2DC9B] p-4 flex items-center gap-4">
+          <div className="rounded-3xl bg-[#FFFBEF] border-2 border-[#F2DC9B] p-3.5 sm:p-4 flex items-center gap-3 sm:gap-4">
             <button
               type="button"
               onClick={() => {
@@ -126,12 +126,12 @@ export function HomeDashboard() {
                 alt="Si Temu maskot lucu TEMU"
                 loading="lazy"
                 decoding="async"
-                className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl mix-blend-multiply animate-float-slow group-hover:scale-105 transition"
+                className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl mix-blend-multiply animate-float-slow group-hover:scale-105 transition"
               />
             </button>
-            <div className="space-y-2 flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-block rounded-full bg-[#D9962B] text-[#FFFDF9] px-2.5 py-0.5 text-[10px] font-extrabold">
+            <div className="space-y-1.5 sm:space-y-2 flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-block rounded-full bg-[#D9962B] text-[#FFFDF9] px-2.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap">
                   {vibe.badge} · {formatLocalClock(now)}
                 </span>
                 <button
@@ -140,7 +140,7 @@ export function HomeDashboard() {
                     playSfx('pop', 0.65);
                     setQuoteIdx((i) => i + 1);
                   }}
-                  className="text-[#6A6357] hover:text-[#C96B45] p-1 rounded-full transition"
+                  className="text-[#6A6357] hover:text-[#C96B45] p-1 rounded-full transition shrink-0"
                   title="Ganti kata Si Temu"
                   aria-label="Ganti kata Si Temu"
                 >

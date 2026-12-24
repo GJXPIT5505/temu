@@ -130,7 +130,7 @@ export function FloatingBgmPlayer() {
       )}
 
       {/* Floating Persistent Dock (Active Voice Mini-Bar + Floating BGM Navigation) */}
-      <div className="fixed bottom-20 md:bottom-5 right-3 sm:right-5 z-40 flex flex-col items-end gap-2 max-w-[calc(100vw-1.5rem)]">
+      <div className="fixed bottom-[74px] lg:bottom-5 right-3 sm:right-5 z-40 flex flex-col items-end gap-2 max-w-[calc(100vw-1.5rem)]">
         {/* Persistent Active Voice Room Mini-Bar when browsing other menus */}
         {showVoiceMiniBar && activeRoom && (
           <div className="flex items-center gap-2 rounded-full bg-[#264A3D] text-[#FFFDF9] border border-[#24231F]/25 px-3 py-1.5 shadow-[0_14px_30px_-12px_rgba(38,74,61,0.55)] text-xs">
@@ -236,11 +236,11 @@ export function FloatingBgmPlayer() {
           </div>
         )}
 
-        {/* Compact Floating BGM Pill (Always Accessible) */}
-        <div className="flex items-center gap-1.5 rounded-full bg-[#FFFDF9]/95 backdrop-blur-md border border-[#24231F]/12 px-2 py-1.5 shadow-[0_12px_28px_-12px_rgba(36,35,31,0.28)] text-xs">
+        {/* Compact Floating BGM Pill (Ultra-compact on mobile so it never blocks cards!) */}
+        <div className="flex items-center gap-1 rounded-full bg-[#FFFDF9]/95 backdrop-blur-md border border-[#24231F]/12 p-1 sm:px-2 sm:py-1.5 shadow-[0_12px_28px_-12px_rgba(36,35,31,0.28)] text-xs">
           <button
             onClick={handleToggleBgm}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold transition whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold transition whitespace-nowrap ${
               bgmOn ? 'bg-[#264A3D] text-[#FFFDF9]' : 'bg-[#F5E9D6] text-[#6A6357]'
             }`}
             title={bgmOn ? 'Matikan Backsound' : 'Nyalakan Backsound'}
@@ -251,10 +251,12 @@ export function FloatingBgmPlayer() {
 
           <button
             onClick={() => setExpanded((v) => !v)}
-            className="flex items-center gap-1 px-1.5 py-1 rounded-full hover:bg-[#FFF7E8] transition max-w-[155px]"
+            className="flex items-center gap-1 px-1.5 py-1 rounded-full hover:bg-[#FFF7E8] transition sm:max-w-[155px]"
             title="Atur Backsound & Volume"
           >
-            <span className="text-[11px] font-semibold text-[#24231F] truncate">{currentTrack.title}</span>
+            <span className="hidden sm:inline text-[11px] font-semibold text-[#24231F] truncate">
+              {currentTrack.title}
+            </span>
             {expanded ? (
               <ChevronDown className="h-3.5 w-3.5 text-[#6A6357] shrink-0" />
             ) : (

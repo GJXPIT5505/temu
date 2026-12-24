@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/admin/
 
-Sitemap: https://temu-dy6.pages.dev/sitemap.xml
+Sitemap: https://temukuy.my.id/sitemap.xml

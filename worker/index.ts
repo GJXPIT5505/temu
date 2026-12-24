@@ -104,12 +104,20 @@ function generateRoomCode(): string {
 
 function corsHeadersFor(request: Request, env: Env): Record<string, string> {
   const origin = request.headers.get('Origin') || '';
-  const allowed = (env.CLIENT_ORIGIN || 'https://temu-dy6.pages.dev,http://localhost:5173')
+  const allowed = (
+    env.CLIENT_ORIGIN ||
+    'https://temukuy.my.id,https://www.temukuy.my.id,https://temu-dy6.pages.dev,http://localhost:5173'
+  )
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   const allowOrigin =
-    allowed.includes(origin) || origin.endsWith('.temu-dy6.pages.dev') || origin.startsWith('http://localhost:')
+    allowed.includes(origin) ||
+    origin === 'https://temukuy.my.id' ||
+    origin === 'https://www.temukuy.my.id' ||
+    origin.endsWith('.temukuy.my.id') ||
+    origin.endsWith('.temu-dy6.pages.dev') ||
+    origin.startsWith('http://localhost:')
       ? origin
       : allowed[0] || '*';
 
