@@ -339,6 +339,42 @@ export function GamesPage() {
   );
 }
 
+const GAME_ARENA_STORAGE_KEY = 'temu_game_arena_v1';
+
+interface SavedArenaState {
+  gameId: GameId;
+  phase: 'start' | 'mp-lobby' | 'playing' | 'results';
+  sessionLength: SessionLength;
+}
+
+function readSavedArena(gameId: GameId): SavedArenaState | null {
+  try {
+    const raw = sessionStorage.getItem(GAME_ARENA_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedArenaState>;
+    if (parsed.gameId !== gameId) return null;
+    if (parsed.phase === 'playing' || parsed.phase === 'mp-lobby' || parsed.phase === 'start') {
+      return {
+        gameId,
+        phase: parsed.phase,
+        sessionLength:
+          parsed.sessionLength === 'short' || parsed.sessionLength === 'long' ? parsed.sessionLength : 'medium',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function clearSavedArena() {
+  try {
+    sessionStorage.removeItem(GAME_ARENA_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 // ============================================================================
 // GAME ARENA — Synced Multiplayer Lobby (Invite Link + Invite Friends) & Live Play
 // ============================================================================
@@ -355,8 +391,13 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
   const meta = getGameMeta(gameId)!;
   const defaultBgm = getBgmForGame(gameId);
 
-  const [phase, setPhase] = useState<'start' | 'mp-lobby' | 'playing' | 'results'>('start');
-  const [sessionLength, setSessionLength] = useState<SessionLength>('medium');
+  const savedArena = readSavedArena(gameId);
+  const [phase, setPhase] = useState<'start' | 'mp-lobby' | 'playing' | 'results'>(() => {
+    if (pendingGameJoinCode) return 'mp-lobby';
+    if (savedArena && savedArena.phase === 'playing') return 'playing';
+    return 'start';
+  });
+  const [sessionLength, setSessionLength] = useState<SessionLength>(() => savedArena?.sessionLength ?? 'medium');
   const [playKey, setPlayKey] = useState(1);
   const [finalScore, setFinalScore] = useState(0);
   const [finalSummary, setFinalSummary] = useState('');
@@ -367,6 +408,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
   const [mpSecret, setMpSecret] = useState<Record<string, unknown>>({});
   const [joinCode, setJoinCode] = useState('');
   const [mpError, setMpError] = useState<string | null>(null);
+  const [reconnectingMp, setReconnectingMp] = useState(() => Boolean(pendingGameJoinCode));
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [showInviteFriends, setShowInviteFriends] = useState(false);
   const [invitedVoiceRoom, setInvitedVoiceRoom] = useState(false);
@@ -379,9 +421,25 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     gameAudio.startBgm(defaultBgm.id);
   }, [defaultBgm.id]);
 
-  // Keep session code synced to sessionStorage so refreshing reconnects to the exact same MP game!
+  // Persist solo/MP phase & sessionLength so refreshing during gameplay keeps you inside the game!
   useEffect(() => {
-    setActiveGameSessionCode(mpSession?.code ?? null);
+    try {
+      const stateToSave: SavedArenaState = {
+        gameId,
+        phase: phase === 'results' ? 'start' : phase,
+        sessionLength,
+      };
+      sessionStorage.setItem(GAME_ARENA_STORAGE_KEY, JSON.stringify(stateToSave));
+    } catch {
+      // ignore
+    }
+  }, [gameId, phase, sessionLength]);
+
+  // Only update saved MP session code when a real session is active (never wipe it on initial null mount!)
+  useEffect(() => {
+    if (mpSession?.code) {
+      setActiveGameSessionCode(mpSession.code);
+    }
   }, [mpSession?.code, setActiveGameSessionCode]);
 
   // Auto-join multiplayer room if user arrived via Invite Link (?game=X&code=Y), Friend Invite, or Browser Refresh
@@ -391,6 +449,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     clearPendingGameJoinCode();
     setJoinCode(code);
     setMpError(null);
+    setReconnectingMp(true);
     getSocket().emit(
       'game:join',
       {
@@ -403,9 +462,11 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
         },
       },
       (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
+        setReconnectingMp(false);
         if (res?.error) {
           setActiveGameSessionCode(null);
           setMpError(res.error);
+          setPhase('start');
         } else if (res?.session) {
           setMpSession(res.session);
           setMpSecret(res.secret ?? {});
@@ -457,6 +518,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
   const handleExit = () => {
     playSfx('back', 0.7);
+    clearSavedArena();
     leaveMpIfAny();
     onExit();
   };
@@ -672,6 +734,15 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
       {mpError && (
         <div className="rounded-2xl bg-[#FCEEEF] border border-[#C96B45]/40 px-4 py-2.5 text-xs font-bold text-[#C96B45]">
           {mpError}
+        </div>
+      )}
+
+      {reconnectingMp && !mpSession && (
+        <div className="temu-card p-8 text-center space-y-2">
+          <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#264A3D]">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#C96B45] animate-ping" />
+            Menghubungkan kembali ke room game…
+          </div>
         </div>
       )}
 
