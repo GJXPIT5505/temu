@@ -2,6 +2,7 @@ import React from 'react';
 import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck } from 'lucide-react';
 import { useTemu, type AppRoute } from '../context/TemuContext';
 import { TemuAvatar, TemuLogo } from './Illustrations';
+import { formatCompactCount } from './OnlineUsersModal';
 
 const NAV_ITEMS: { id: AppRoute; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', icon: Home },
@@ -23,6 +24,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     activeRoom,
     friendRequests,
     setShowGuidelines,
+    setShowOnlineModal,
   } = useTemu();
 
   const pendingReqCount = friendRequests.filter((r) => r.status === 'pending').length;
@@ -80,26 +82,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span>Aman</span>
             </button>
 
-            <div
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+            <button
+              type="button"
+              onClick={() => setShowOnlineModal(true)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition hover:brightness-95 ${
                 serverOnline ? 'bg-[#E9F2EC] text-[#264A3D]' : 'bg-[#FCEEEF] text-[#C96B45]'
               }`}
-              title={`Online sekarang: ${liveStats.onlineCount} orang · Di Voice Room: ${liveStats.inRoomsCount} · Sedang main game: ${liveStats.playingCount}`}
+              title={`Lihat siapa saja yang online (${liveStats.onlineCount} online · ${liveStats.inRoomsCount} di Voice Room · ${liveStats.playingCount} main)`}
             >
               <span
-                className={`h-2 w-2 rounded-full ${
+                className={`h-2 w-2 rounded-full shrink-0 ${
                   serverOnline ? 'bg-[#2E7D5B] animate-pulse' : 'bg-[#C96B45]'
                 }`}
               />
-              {serverOnline ? (
-                <span>
-                  {Math.max(1, liveStats.onlineCount)} online
-                  {liveStats.playingCount > 0 ? ` · ${liveStats.playingCount} main` : ''}
-                </span>
-              ) : (
-                <span>Offline</span>
-              )}
-            </div>
+              <span>
+                {serverOnline ? `${formatCompactCount(Math.max(1, liveStats.onlineCount))} online` : 'Offline'}
+              </span>
+            </button>
 
             {user ? (
               <button

@@ -14,11 +14,12 @@ import {
   Headphones,
 } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
-import { COMMUNITY_EVENTS, COMMUNITY_USERS, TESTIMONIALS } from '../../shared/seedData';
+import { COMMUNITY_EVENTS, TESTIMONIALS } from '../../shared/seedData';
 import type { GameId } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
 import { HeroNusantaraIllustration, TemuAvatar, TemuLogo, VoiceWaveAnimation } from '../components/Illustrations';
 import { GameIllustration } from '../components/GameIllustrations';
+import { formatCompactCount } from '../components/OnlineUsersModal';
 import { playSfx } from '../games/soundSynth';
 import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
 
@@ -101,7 +102,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage() {
-  const { user, setRoute, setShowAuthModal, rooms, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats } = useTemu();
+  const { user, setRoute, setShowAuthModal, rooms, communityUsers, openVoiceRoom, openGame, setShowGuidelines, serverOnline, liveStats, setShowOnlineModal } = useTemu();
   const [selectedVibe, setSelectedVibe] = useState<VibeKey>('ngakak');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [now, setNow] = useState(() => new Date());
@@ -160,16 +161,15 @@ export function LandingPage() {
 
           <div className="flex items-center gap-2">
             {serverOnline && (
-              <div
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#E9F2EC] border border-[#264A3D]/12 px-3 py-1.5 text-[11px] font-bold text-[#264A3D]"
+              <button
+                type="button"
+                onClick={() => setShowOnlineModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#E9F2EC] border border-[#264A3D]/12 px-3 py-1.5 text-[11px] font-bold text-[#264A3D] whitespace-nowrap shrink-0 cursor-pointer hover:brightness-95 transition"
                 title={`Online: ${liveStats.onlineCount} · Di Voice Room: ${liveStats.inRoomsCount} · Sedang main: ${liveStats.playingCount}`}
               >
-                <span className="h-2 w-2 rounded-full bg-[#2E7D5B] animate-pulse" />
-                <span>
-                  {Math.max(1, liveStats.onlineCount)} online
-                  {liveStats.playingCount > 0 ? ` · ${liveStats.playingCount} main` : ''}
-                </span>
-              </div>
+                <span className="h-2 w-2 rounded-full bg-[#2E7D5B] animate-pulse shrink-0" />
+                <span>{formatCompactCount(Math.max(1, liveStats.onlineCount))} online</span>
+              </button>
             )}
             <button
               onClick={() => {
@@ -655,53 +655,67 @@ export function LandingPage() {
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {COMMUNITY_USERS.slice(0, 4).map((person, idx) => {
-                const tilts = ['-1.2deg', '1deg', '-0.8deg', '1.3deg'];
-                return (
-                  <div
-                    key={person.id}
-                    style={{ transform: `rotate(${tilts[idx % tilts.length]})` }}
-                    className="relative temu-polaroid text-[#24231F] p-5 flex flex-col justify-between"
-                  >
-                    <div className="washi-tape" aria-hidden="true" />
-                    <div>
-                      <div className="flex items-center gap-3 mt-1">
-                        <TemuAvatar
-                          seed={person.avatarSeed}
-                          color={person.avatarColor}
-                          name={person.displayName}
-                          size={44}
-                        />
-                        <div className="min-w-0">
-                          <h3 className="font-bold text-sm truncate">{person.displayName}</h3>
-                          <p className="text-[11px] font-medium text-[#C96B45] flex items-center gap-1">
-                            <MapPin className="h-3 w-3" /> {person.city}
-                          </p>
+            {communityUsers.length === 0 ? (
+              <div className="mt-8 rounded-3xl bg-[#FFFDF9]/10 border border-[#FFFDF9]/20 p-6 text-center space-y-3">
+                <p className="text-sm font-bold text-[#FFFDF9]">
+                  Jadilah bagian dari komunitas asli TEMU Nusantara!
+                </p>
+                <button
+                  onClick={handleEnter}
+                  className="rounded-full bg-[#F4C66A] text-[#24231F] px-6 py-2.5 text-xs font-extrabold hover:bg-[#FFFDF9] transition"
+                >
+                  Buat Profil &amp; Temukan Teman
+                </button>
+              </div>
+            ) : (
+              <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {communityUsers.slice(0, 4).map((person, idx) => {
+                  const tilts = ['-1.2deg', '1deg', '-0.8deg', '1.3deg'];
+                  return (
+                    <div
+                      key={person.id}
+                      style={{ transform: `rotate(${tilts[idx % tilts.length]})` }}
+                      className="relative temu-polaroid text-[#24231F] p-5 flex flex-col justify-between"
+                    >
+                      <div className="washi-tape" aria-hidden="true" />
+                      <div>
+                        <div className="flex items-center gap-3 mt-1">
+                          <TemuAvatar
+                            seed={person.avatarSeed}
+                            color={person.avatarColor}
+                            name={person.displayName}
+                            size={44}
+                          />
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-sm truncate">{person.displayName}</h3>
+                            <p className="text-[11px] font-medium text-[#C96B45] flex items-center gap-1">
+                              <MapPin className="h-3 w-3" /> {person.city}
+                            </p>
+                          </div>
+                        </div>
+                        <p className="mt-3.5 text-xs text-[#6A6357] leading-relaxed line-clamp-3">{person.bio}</p>
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {person.interests.slice(0, 3).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full bg-[#FFF7E8] px-2.5 py-0.5 text-[10px] font-semibold text-[#6A6357]"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
                         </div>
                       </div>
-                      <p className="mt-3.5 text-xs text-[#6A6357] leading-relaxed line-clamp-3">{person.bio}</p>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {person.interests.slice(0, 3).map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full bg-[#FFF7E8] px-2.5 py-0.5 text-[10px] font-semibold text-[#6A6357]"
-                          >
-                            #{tag}
-                          </span>
-                        ))}
-                      </div>
+                      <button
+                        onClick={() => (user ? setRoute('explore') : setShowAuthModal(true))}
+                        className="mt-4 w-full rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 py-2 text-xs font-bold transition"
+                      >
+                        Sapa di Explore
+                      </button>
                     </div>
-                    <button
-                      onClick={() => (user ? setRoute('explore') : setShowAuthModal(true))}
-                      className="mt-4 w-full rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 py-2 text-xs font-bold transition"
-                    >
-                      Sapa di Explore
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
 

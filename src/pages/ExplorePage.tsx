@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Search, MapPin, UserPlus, Check, Flag, Ban, Sparkles, Gamepad2, Mic } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Search, MapPin, UserPlus, Check, Flag, Ban, Sparkles, Gamepad2, Mic, Clock } from 'lucide-react';
 import { INDONESIAN_CITIES, INTEREST_TAGS, type InterestTag } from '../../shared/types';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { useTemu } from '../context/TemuContext';
@@ -7,12 +7,17 @@ import { TemuAvatar } from '../components/Illustrations';
 
 export function ExplorePage() {
   const {
+    user,
     communityUsers,
+    refreshUsers,
     friendIds,
+    sentRequestUserIds,
+    friendRequests,
     followingIds,
     blockedIds,
     toggleFollow,
     sendFriendRequest,
+    acceptFriendRequest,
     blockUser,
     setReportTarget,
     rooms,
@@ -24,7 +29,12 @@ export function ExplorePage() {
   const [selectedInterest, setSelectedInterest] = useState<InterestTag | 'Semua'>('Semua');
   const [selectedCity, setSelectedCity] = useState<string>('Semua');
 
+  useEffect(() => {
+    void refreshUsers();
+  }, [refreshUsers]);
+
   const visibleUsers = communityUsers.filter((u) => {
+    if (u.id === user?.id) return false;
     if (blockedIds.includes(u.id)) return false;
     if (selectedInterest !== 'Semua' && !u.interests.includes(selectedInterest)) return false;
     if (selectedCity !== 'Semua' && u.city !== selectedCity) return false;
@@ -105,12 +115,14 @@ export function ExplorePage() {
 
         {visibleUsers.length === 0 ? (
           <div className="temu-card p-8 text-center text-sm text-[#5C574D]">
-            Tidak ada pengguna yang cocok dengan filter kota & minat tersebut. Coba reset filter!
+            Belum ada pengguna lain yang cocok dengan filter ini. Ajak temanmu bergabung ke TEMU!
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {visibleUsers.map((person) => {
               const isFriend = friendIds.includes(person.id);
+              const isPendingSent = sentRequestUserIds.includes(person.id);
+              const incomingReq = friendRequests.find((r) => r.fromUser.id === person.id && r.status === 'pending');
               const isFollowing = followingIds.includes(person.id);
               return (
                 <div key={person.id} className="temu-card p-5 flex flex-col justify-between">
@@ -183,25 +195,40 @@ export function ExplorePage() {
                     >
                       {isFollowing ? 'Mengikuti ✓' : 'Ikuti'}
                     </button>
-                    <button
-                      onClick={() => sendFriendRequest(person.id)}
-                      disabled={isFriend}
-                      className={`flex-1 rounded-xl py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1 transition ${
-                        isFriend
-                          ? 'bg-[#264A3D]/15 text-[#264A3D] border border-[#264A3D]/30'
-                          : 'temu-btn-forest'
-                      }`}
-                    >
-                      {isFriend ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Berteman
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-3.5 w-3.5" /> Tambah Teman
-                        </>
-                      )}
-                    </button>
+                    {incomingReq ? (
+                      <button
+                        onClick={() => void acceptFriendRequest(incomingReq.id)}
+                        className="flex-1 rounded-xl py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1 temu-btn-primary"
+                      >
+                        <Check className="h-3.5 w-3.5" /> Terima Teman
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void sendFriendRequest(person.id)}
+                        disabled={isFriend || isPendingSent}
+                        className={`flex-1 rounded-xl py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1 transition ${
+                          isFriend
+                            ? 'bg-[#264A3D]/15 text-[#264A3D] border border-[#264A3D]/30'
+                            : isPendingSent
+                            ? 'bg-[#FDF4DC] text-[#6A6357] border border-[#F2DC9B]'
+                            : 'temu-btn-forest'
+                        }`}
+                      >
+                        {isFriend ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" /> Berteman
+                          </>
+                        ) : isPendingSent ? (
+                          <>
+                            <Clock className="h-3.5 w-3.5" /> Menunggu
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" /> Tambah Teman
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

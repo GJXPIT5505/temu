@@ -1,16 +1,19 @@
 import { DurableObject } from 'cloudflare:workers';
-import { SEED_ROOMS } from '../shared/seedData.ts';
 import type {
   BannedAccount,
+  DirectMessage,
   FlaggedAccountSummary,
+  FriendRequestItem,
   GameId,
+  InterestTag,
   LiveKitTokenResponse,
   LivePresenceStats,
+  OnlineUserSummary,
   ReportStatus,
   RoomCapacity,
   RoomCategory,
   RoomMessage,
-  RoomParticipant,
+  RoomOrGameInvite,
   SafetyReport,
   VoiceRoom,
 } from '../shared/types.ts';
@@ -170,73 +173,233 @@ export class TemuHub extends DurableObject<Env> {
           banned_at INTEGER NOT NULL,
           banned_by TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          city TEXT NOT NULL,
+          bio TEXT NOT NULL,
+          avatar_seed TEXT NOT NULL,
+          avatar_color TEXT NOT NULL,
+          interests TEXT NOT NULL,
+          visibility TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS friends (
+          user_id TEXT NOT NULL,
+          friend_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, friend_id)
+        );
+        CREATE TABLE IF NOT EXISTS friend_requests (
+          id TEXT PRIMARY KEY,
+          from_user_id TEXT NOT NULL,
+          to_user_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS direct_messages (
+          id TEXT PRIMARY KEY,
+          from_user_id TEXT NOT NULL,
+          to_user_id TEXT NOT NULL,
+          text TEXT NOT NULL,
+          room_invite TEXT,
+          game_invite TEXT,
+          created_at INTEGER NOT NULL
+        );
       `);
-      this.seedRoomsIfEmpty();
     });
   }
 
-  private seedRoomsIfEmpty() {
-    if (this.rooms.size > 0) return;
-    for (const seed of SEED_ROOMS) {
-      const participants: RoomParticipant[] = [
-        {
-          ...seed.host,
-          role: 'host',
-          isMuted: false,
-          isSpeaking: false,
-          handRaised: false,
-          requestedToSpeak: false,
-          listenOnly: false,
-          joinedAt: Date.now() - 1800_000,
-        },
-        ...seed.initialGuests.map((g) => ({
-          userId: g.userId,
-          username: g.username,
-          displayName: g.displayName,
-          city: g.city,
-          avatarSeed: g.avatarSeed,
-          avatarColor: g.avatarColor,
-          role: 'speaker' as const,
-          isMuted: !g.speaking,
-          isSpeaking: Boolean(g.speaking),
-          handRaised: false,
-          requestedToSpeak: false,
-          listenOnly: false,
-          joinedAt: Date.now() - 900_000,
-        })),
-      ];
+  // ---- SQLite User Directory & Social Graph Helpers ----
+  private upsertUser(raw: Record<string, unknown>) {
+    const id = String(raw.id ?? raw.userId ?? '').trim();
+    if (!id) return null;
+    const prevRows = this.ctx.storage.sql
+      .exec<{
+        username: string;
+        display_name: string;
+        city: string;
+        bio: string;
+        avatar_seed: string;
+        avatar_color: string;
+        interests: string;
+        visibility: string;
+      }>('SELECT * FROM users WHERE id = ?', id)
+      .toArray();
+    const prev = prevRows[0];
+    const username = String(raw.username ?? prev?.username ?? 'teman_temu').trim().slice(0, 32);
+    const displayName = String(raw.displayName ?? prev?.display_name ?? 'Teman TEMU').trim().slice(0, 60);
+    const city = String(raw.city ?? prev?.city ?? 'Indonesia').trim().slice(0, 60);
+    const bio = String(raw.bio ?? prev?.bio ?? '').trim().slice(0, 220);
+    const avatarSeed = String(raw.avatarSeed ?? prev?.avatar_seed ?? id).slice(0, 60);
+    const avatarColor = String(raw.avatarColor ?? prev?.avatar_color ?? '#C96B45').slice(0, 24);
+    const interests: InterestTag[] = Array.isArray(raw.interests)
+      ? (raw.interests.slice(0, 6) as InterestTag[])
+      : prev
+      ? (JSON.parse(prev.interests || '[]') as InterestTag[])
+      : ['Random Talk'];
+    const visibility =
+      raw.visibility === 'friends' || raw.visibility === 'private'
+        ? String(raw.visibility)
+        : prev?.visibility ?? 'public';
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO users (id, username, display_name, city, bio, avatar_seed, avatar_color, interests, visibility, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      username,
+      displayName,
+      city,
+      bio,
+      avatarSeed,
+      avatarColor,
+      JSON.stringify(interests),
+      visibility,
+      now
+    );
+    return { id, username, displayName, city, bio, avatarSeed, avatarColor, interests, visibility, updatedAt: now };
+  }
 
-      this.rooms.set(seed.id, {
-        id: seed.id,
-        code: seed.code,
-        name: seed.name,
-        description: seed.description,
-        category: seed.category,
-        capacity: seed.capacity,
-        isPrivate: seed.isPrivate,
-        language: seed.language,
-        interests: seed.interests,
-        hostId: seed.host.userId,
-        openMic: seed.openMic,
-        activeGameId: null,
-        participants,
-        bannedUserIds: [],
-        createdAt: Date.now() - 3600_000,
-      });
+  private getUserById(id: string) {
+    const rows = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        city: string;
+        bio: string;
+        avatar_seed: string;
+        avatar_color: string;
+        interests: string;
+        visibility: string;
+      }>('SELECT * FROM users WHERE id = ?', id)
+      .toArray();
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      city: r.city,
+      bio: r.bio,
+      avatarSeed: r.avatar_seed,
+      avatarColor: r.avatar_color,
+      interests: JSON.parse(r.interests || '[]') as InterestTag[],
+      visibility: r.visibility,
+    };
+  }
 
-      this.roomMessages.set(seed.id, [
-        {
-          id: `msg-seed-${seed.id}`,
-          roomId: seed.id,
-          userId: seed.host.userId,
-          username: seed.host.username,
-          displayName: seed.host.displayName,
-          text: `Selamat datang di ${seed.name}! Jaga obrolan tetap ramah & seru ya ✨`,
-          createdAt: Date.now() - 600_000,
-          type: 'chat',
-        },
-      ]);
+  private getOnlineUserMap(): Map<string, { activity: 'online' | 'in-room' | 'playing'; activeGameId: GameId | null }> {
+    const map = new Map<string, { activity: 'online' | 'in-room' | 'playing'; activeGameId: GameId | null }>();
+    for (const c of this.clients.values()) {
+      if (!c.userId) continue;
+      const playing = Boolean(c.joinedGameSessionId || c.activeGameId);
+      const activity = playing ? 'playing' : c.joinedRoomId ? 'in-room' : 'online';
+      const existing = map.get(c.userId);
+      if (!existing || activity === 'playing' || (activity === 'in-room' && existing.activity === 'online')) {
+        map.set(c.userId, { activity, activeGameId: (c.activeGameId as GameId | null) ?? null });
+      }
     }
+    return map;
+  }
+
+  private getOnlineUserSummaries(): OnlineUserSummary[] {
+    const onlineMap = this.getOnlineUserMap();
+    const list: OnlineUserSummary[] = [];
+    for (const [uid, info] of onlineMap.entries()) {
+      const prof = this.getUserById(uid);
+      if (!prof || prof.visibility === 'private') continue;
+      list.push({
+        id: prof.id,
+        username: prof.username,
+        displayName: prof.displayName,
+        city: prof.city,
+        bio: prof.bio,
+        avatarSeed: prof.avatarSeed,
+        avatarColor: prof.avatarColor,
+        interests: prof.interests,
+        online: true,
+        activity: info.activity,
+        activeGameId: info.activeGameId,
+      });
+      if (list.length >= 200) break;
+    }
+    return list;
+  }
+
+  private emitToUser(userId: string, event: string, data: unknown) {
+    for (const c of this.clients.values()) {
+      if (c.userId === userId) this.sendTo(c.ws, event, data);
+    }
+  }
+
+  private buildSocialPayload(userId: string) {
+    const friendIds = this.ctx.storage.sql
+      .exec<{ friend_id: string }>('SELECT friend_id FROM friends WHERE user_id = ?', userId)
+      .toArray()
+      .map((r) => r.friend_id);
+
+    const reqRows = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        from_user_id: string;
+        to_user_id: string;
+        status: string;
+        created_at: number;
+      }>("SELECT * FROM friend_requests WHERE (to_user_id = ? OR from_user_id = ?) AND status = 'pending' ORDER BY created_at DESC", userId, userId)
+      .toArray();
+
+    const friendRequests: FriendRequestItem[] = [];
+    const sentRequestUserIds: string[] = [];
+    for (const r of reqRows) {
+      if (r.to_user_id === userId) {
+        const sender = this.getUserById(r.from_user_id);
+        if (sender) {
+          friendRequests.push({
+            id: r.id,
+            fromUser: {
+              id: sender.id,
+              username: sender.username,
+              displayName: sender.displayName,
+              city: sender.city,
+              avatarSeed: sender.avatarSeed,
+              avatarColor: sender.avatarColor,
+              interests: sender.interests,
+            },
+            toUserId: r.to_user_id,
+            status: 'pending',
+            createdAt: r.created_at,
+          });
+        }
+      } else if (r.from_user_id === userId) {
+        sentRequestUserIds.push(r.to_user_id);
+      }
+    }
+
+    const dmRows = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        from_user_id: string;
+        to_user_id: string;
+        text: string;
+        room_invite: string | null;
+        game_invite: string | null;
+        created_at: number;
+      }>('SELECT * FROM direct_messages WHERE from_user_id = ? OR to_user_id = ? ORDER BY created_at ASC LIMIT 300', userId, userId)
+      .toArray();
+
+    const directMessages: DirectMessage[] = dmRows.map((d) => ({
+      id: d.id,
+      fromUserId: d.from_user_id,
+      toUserId: d.to_user_id,
+      text: d.text,
+      roomInvite: d.room_invite ? JSON.parse(d.room_invite) : undefined,
+      gameInvite: d.game_invite ? JSON.parse(d.game_invite) : undefined,
+      createdAt: d.created_at,
+    }));
+
+    return { friendIds, friendRequests, sentRequestUserIds, directMessages };
   }
 
   private isLiveKitConfigured(): boolean {
@@ -404,6 +567,7 @@ export class TemuHub extends DurableObject<Env> {
       onlineCount: this.clients.size,
       inRoomsCount,
       playingCount,
+      onlineUsers: this.getOnlineUserSummaries(),
     };
   }
 
@@ -474,8 +638,7 @@ export class TemuHub extends DurableObject<Env> {
     if (!participant || (participant.socketId && participant.socketId !== socketId)) return;
 
     room.participants = room.participants.filter((p) => p.userId !== userId);
-    const isSeed = SEED_ROOMS.some((s) => s.id === roomId);
-    if (room.participants.length === 0 && !isSeed) {
+    if (room.participants.length === 0) {
       this.rooms.delete(roomId);
       this.roomMessages.delete(roomId);
       this.broadcastLobby();
@@ -568,6 +731,250 @@ export class TemuHub extends DurableObject<Env> {
         200,
         cors
       );
+    }
+
+    // ---- Real Users Directory & Social Graph REST API ----
+    if (method === 'POST' && path === '/api/users/upsert') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const saved = this.upsertUser(body);
+      if (!saved) return jsonResponse({ error: 'User ID diperlukan.' }, 400, cors);
+      this.broadcastPresence();
+      return jsonResponse({ user: saved }, 200, cors);
+    }
+
+    if (method === 'GET' && path === '/api/users') {
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const city = (url.searchParams.get('city') ?? '').trim();
+      const interest = (url.searchParams.get('interest') ?? '').trim();
+      const onlineOnly = url.searchParams.get('onlineOnly') === 'true';
+      const onlineMap = this.getOnlineUserMap();
+
+      const rows = this.ctx.storage.sql
+        .exec<{
+          id: string;
+          username: string;
+          display_name: string;
+          city: string;
+          bio: string;
+          avatar_seed: string;
+          avatar_color: string;
+          interests: string;
+          visibility: string;
+        }>('SELECT * FROM users ORDER BY updated_at DESC LIMIT 400')
+        .toArray();
+
+      const users: OnlineUserSummary[] = [];
+      for (const r of rows) {
+        if (r.visibility === 'private') continue;
+        const onInfo = onlineMap.get(r.id);
+        if (onlineOnly && !onInfo) continue;
+        const interests = JSON.parse(r.interests || '[]') as InterestTag[];
+        if (city && city !== 'Semua' && r.city !== city) continue;
+        if (interest && interest !== 'Semua' && !interests.includes(interest as InterestTag)) continue;
+        if (q) {
+          const hay = `${r.display_name} ${r.username} ${r.city} ${r.bio}`.toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+        users.push({
+          id: r.id,
+          username: r.username,
+          displayName: r.display_name,
+          city: r.city,
+          bio: r.bio,
+          avatarSeed: r.avatar_seed,
+          avatarColor: r.avatar_color,
+          interests,
+          online: Boolean(onInfo),
+          activity: onInfo?.activity,
+          activeGameId: onInfo?.activeGameId ?? null,
+        });
+      }
+      users.sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
+      return jsonResponse({ users: users.slice(0, 200) }, 200, cors);
+    }
+
+    if (method === 'GET' && path.startsWith('/api/social/')) {
+      const uid = decodeURIComponent(path.slice('/api/social/'.length)).trim();
+      if (!uid) return jsonResponse({ error: 'userId diperlukan.' }, 400, cors);
+      return jsonResponse(this.buildSocialPayload(uid), 200, cors);
+    }
+
+    if (method === 'POST' && path === '/api/social/friend-request') {
+      const body = (await request.json().catch(() => ({}))) as { fromUserId?: string; toUserId?: string };
+      const from = String(body.fromUserId ?? '').trim();
+      const to = String(body.toUserId ?? '').trim();
+      if (!from || !to || from === to) return jsonResponse({ error: 'Data permintaan teman tidak valid.' }, 400, cors);
+
+      const already = this.ctx.storage.sql
+        .exec('SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ?', from, to)
+        .toArray();
+      if (already.length > 0) return jsonResponse({ status: 'already-friends', ...this.buildSocialPayload(from) }, 200, cors);
+
+      const rev = this.ctx.storage.sql
+        .exec<{ id: string }>(
+          "SELECT id FROM friend_requests WHERE from_user_id = ? AND to_user_id = ? AND status = 'pending'",
+          to,
+          from
+        )
+        .toArray();
+      if (rev.length > 0) {
+        const now = Date.now();
+        this.ctx.storage.sql.exec("UPDATE friend_requests SET status = 'accepted' WHERE id = ?", rev[0].id);
+        this.ctx.storage.sql.exec('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)', from, to, now);
+        this.ctx.storage.sql.exec('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)', to, from, now);
+        this.emitToUser(to, 'social:update', this.buildSocialPayload(to));
+        return jsonResponse({ status: 'accepted', ...this.buildSocialPayload(from) }, 200, cors);
+      }
+
+      const dup = this.ctx.storage.sql
+        .exec("SELECT id FROM friend_requests WHERE from_user_id = ? AND to_user_id = ? AND status = 'pending'", from, to)
+        .toArray();
+      if (dup.length === 0) {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO friend_requests (id, from_user_id, to_user_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+          `fr-${crypto.randomUUID().slice(0, 8)}`,
+          from,
+          to,
+          Date.now()
+        );
+      }
+      this.emitToUser(to, 'social:update', this.buildSocialPayload(to));
+      return jsonResponse({ status: 'pending', ...this.buildSocialPayload(from) }, 201, cors);
+    }
+
+    if (method === 'POST' && path === '/api/social/friend-respond') {
+      const body = (await request.json().catch(() => ({}))) as { requestId?: string; userId?: string; action?: string };
+      const reqId = String(body.requestId ?? '');
+      const uid = String(body.userId ?? '');
+      const rows = this.ctx.storage.sql
+        .exec<{ id: string; from_user_id: string; to_user_id: string }>(
+          'SELECT id, from_user_id, to_user_id FROM friend_requests WHERE id = ? AND to_user_id = ?',
+          reqId,
+          uid
+        )
+        .toArray();
+      if (rows.length === 0) return jsonResponse({ error: 'Permintaan pertemanan tidak ditemukan.' }, 404, cors);
+      const r = rows[0];
+      if (body.action === 'accept') {
+        const now = Date.now();
+        this.ctx.storage.sql.exec("UPDATE friend_requests SET status = 'accepted' WHERE id = ?", r.id);
+        this.ctx.storage.sql.exec('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)', r.from_user_id, r.to_user_id, now);
+        this.ctx.storage.sql.exec('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)', r.to_user_id, r.from_user_id, now);
+      } else {
+        this.ctx.storage.sql.exec("UPDATE friend_requests SET status = 'rejected' WHERE id = ?", r.id);
+      }
+      this.emitToUser(r.from_user_id, 'social:update', this.buildSocialPayload(r.from_user_id));
+      return jsonResponse(this.buildSocialPayload(uid), 200, cors);
+    }
+
+    if (method === 'POST' && path === '/api/social/friend-remove') {
+      const body = (await request.json().catch(() => ({}))) as { userId?: string; friendId?: string };
+      const u = String(body.userId ?? '').trim();
+      const f = String(body.friendId ?? '').trim();
+      if (!u || !f) return jsonResponse({ error: 'Data tidak valid.' }, 400, cors);
+      this.ctx.storage.sql.exec('DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)', u, f, f, u);
+      this.emitToUser(f, 'social:update', this.buildSocialPayload(f));
+      return jsonResponse(this.buildSocialPayload(u), 200, cors);
+    }
+
+    if (method === 'POST' && path === '/api/social/dm') {
+      const body = (await request.json().catch(() => ({}))) as {
+        fromUserId?: string;
+        toUserId?: string;
+        text?: string;
+        roomInvite?: DirectMessage['roomInvite'];
+        gameInvite?: DirectMessage['gameInvite'];
+      };
+      const from = String(body.fromUserId ?? '').trim();
+      const to = String(body.toUserId ?? '').trim();
+      const trimmed = String(body.text ?? '').trim().slice(0, 600);
+      if (!from || !to || (!trimmed && !body.roomInvite && !body.gameInvite)) {
+        return jsonResponse({ error: 'Pesan tidak boleh kosong.' }, 400, cors);
+      }
+      const msg: DirectMessage = {
+        id: `dm-${crypto.randomUUID().slice(0, 8)}`,
+        fromUserId: from,
+        toUserId: to,
+        text: trimmed || (body.roomInvite ? `Yuk gabung Voice Room ${body.roomInvite.roomName}!` : `Yuk mabar ${body.gameInvite?.gameTitle}!`),
+        roomInvite: body.roomInvite,
+        gameInvite: body.gameInvite,
+        createdAt: Date.now(),
+      };
+      this.ctx.storage.sql.exec(
+        'INSERT INTO direct_messages (id, from_user_id, to_user_id, text, room_invite, game_invite, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        msg.id,
+        msg.fromUserId,
+        msg.toUserId,
+        msg.text,
+        msg.roomInvite ? JSON.stringify(msg.roomInvite) : null,
+        msg.gameInvite ? JSON.stringify(msg.gameInvite) : null,
+        msg.createdAt
+      );
+      this.emitToUser(to, 'social:dm', msg);
+      this.emitToUser(from, 'social:dm', msg);
+      return jsonResponse({ message: msg }, 201, cors);
+    }
+
+    if (method === 'POST' && path === '/api/social/invite') {
+      const body = (await request.json().catch(() => ({}))) as {
+        fromUserId?: string;
+        toUserId?: string;
+        kind?: 'voice' | 'game';
+        code?: string;
+        name?: string;
+        roomId?: string;
+        gameId?: GameId;
+      };
+      const from = String(body.fromUserId ?? '').trim();
+      const to = String(body.toUserId ?? '').trim();
+      if (!from || !to || !body.code) return jsonResponse({ error: 'Data undangan tidak lengkap.' }, 400, cors);
+      const sender = this.getUserById(from);
+      const invite: RoomOrGameInvite = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        kind: body.kind === 'game' ? 'game' : 'voice',
+        fromUserId: from,
+        fromDisplayName: sender?.displayName ?? 'Teman TEMU',
+        fromAvatarSeed: sender?.avatarSeed ?? from,
+        fromAvatarColor: sender?.avatarColor ?? '#C96B45',
+        toUserId: to,
+        roomId: body.roomId ? String(body.roomId) : undefined,
+        gameId: body.gameId,
+        code: String(body.code).trim().toUpperCase(),
+        name: String(body.name ?? 'Room TEMU').slice(0, 100),
+        createdAt: Date.now(),
+      };
+      const dm: DirectMessage = {
+        id: `dm-${crypto.randomUUID().slice(0, 8)}`,
+        fromUserId: from,
+        toUserId: to,
+        text:
+          invite.kind === 'game'
+            ? `🎮 Yuk main bareng ${invite.name}! Klik untuk langsung gabung.`
+            : `🎙️ Yuk ngobrol di Voice Room "${invite.name}"! Klik untuk langsung masuk.`,
+        roomInvite:
+          invite.kind === 'voice' && invite.roomId
+            ? { roomId: invite.roomId, roomCode: invite.code, roomName: invite.name }
+            : undefined,
+        gameInvite:
+          invite.kind === 'game' && invite.gameId
+            ? { gameId: invite.gameId, sessionCode: invite.code, gameTitle: invite.name }
+            : undefined,
+        createdAt: Date.now(),
+      };
+      this.ctx.storage.sql.exec(
+        'INSERT INTO direct_messages (id, from_user_id, to_user_id, text, room_invite, game_invite, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        dm.id,
+        dm.fromUserId,
+        dm.toUserId,
+        dm.text,
+        dm.roomInvite ? JSON.stringify(dm.roomInvite) : null,
+        dm.gameInvite ? JSON.stringify(dm.gameInvite) : null,
+        dm.createdAt
+      );
+      this.emitToUser(to, 'social:invite', invite);
+      this.emitToUser(to, 'social:dm', dm);
+      this.emitToUser(from, 'social:dm', dm);
+      return jsonResponse({ invite, message: dm }, 201, cors);
     }
 
     if (method === 'GET' && path === '/api/rooms') {
@@ -886,8 +1293,52 @@ export class TemuHub extends DurableObject<Env> {
       return;
     }
     if (event === 'game:identify') {
-      if (data.userId) session.userId = String(data.userId);
+      if (data.userId) {
+        session.userId = String(data.userId);
+        if (data.profile && typeof data.profile === 'object') {
+          this.upsertUser({ id: session.userId, ...(data.profile as Record<string, unknown>) });
+        }
+        this.broadcastPresence();
+      }
       return;
+    }
+    if (event === 'room:invite-game') {
+      const roomId = String(data.roomId ?? '');
+      const code = String(data.code ?? '');
+      const gameId = data.gameId as GameId | undefined;
+      const gameTitle = String(data.gameTitle ?? gameId ?? 'Game TEMU');
+      const room = this.rooms.get(roomId);
+      if (!room || !session.userId || !code) return reply({ error: 'Data tidak lengkap.' });
+      const sender = room.participants.find((p) => p.userId === session.userId);
+      const msg: RoomMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        roomId: room.id,
+        userId: session.userId,
+        username: sender?.username ?? 'host',
+        displayName: sender?.displayName ?? 'Teman TEMU',
+        text: `🎮 Mengajak main ${gameTitle}! Kode Game: ${code}`,
+        createdAt: Date.now(),
+        type: 'system',
+      };
+      const list = this.roomMessages.get(room.id) ?? [];
+      list.push(msg);
+      this.roomMessages.set(room.id, list);
+      this.broadcastVoiceRoom(room.id, 'room:message', msg);
+      this.broadcastVoiceRoom(room.id, 'room:game-invite', {
+        id: `rinv-${crypto.randomUUID().slice(0, 8)}`,
+        kind: 'game',
+        fromUserId: session.userId,
+        fromDisplayName: sender?.displayName ?? 'Teman TEMU',
+        fromAvatarSeed: sender?.avatarSeed ?? session.userId,
+        fromAvatarColor: sender?.avatarColor ?? '#C96B45',
+        toUserId: 'room',
+        roomId: room.id,
+        gameId,
+        code,
+        name: gameTitle,
+        createdAt: Date.now(),
+      });
+      return reply({ ok: true });
     }
     if (event === 'presence:activity') {
       const nextGame = data.activity === 'playing' && data.gameId ? String(data.gameId) : null;
@@ -1118,11 +1569,11 @@ export class TemuHub extends DurableObject<Env> {
     if (event === 'game:action') {
       if (!session.userId) return reply({ error: 'Belum teridentifikasi.' });
       const sessionId = String(data.sessionId ?? '');
-      const action = (data.action ?? {}) as { type: string; [key: string]: unknown };
+      const action = (data.action ?? {}) as { type: string; payload?: Record<string, unknown> };
       const res = this.gameEngine.handleAction(sessionId, session.userId, action);
       if (res.error || !res.session) return reply({ error: res.error });
       this.broadcastGameSession(sessionId, 'game:state', res.session);
-      if (action.type === 'next-round') this.sendGameSecrets(sessionId);
+      if (action.type === 'next-round' || res.secretsUpdated) this.sendGameSecrets(sessionId);
       return reply({ session: res.session, feedback: res.feedback });
     }
 

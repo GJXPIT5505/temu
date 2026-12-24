@@ -26,35 +26,93 @@ import {
   TOD_POOL,
   WYR_POOL,
 } from './gameDecks';
-import { getStageCount, pickFreshDeck, shuffleArray, shuffleQuizOptions } from './gameUtils';
+import {
+  getMpSeed,
+  getSharedMpState,
+  getStageCount,
+  pickFreshDeck,
+  shuffleArray,
+  shuffleQuizOptions,
+} from './gameUtils';
 
-// 1. TEBAK KATA (16+ kata acak no-repeat + multi-stage)
-function TebakKataGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [deck] = useState(() => pickFreshDeck('tebak-kata', TEBAK_KATA_POOL, count));
-  const [idx, setIdx] = useState(0);
-  const [clueCount, setClueCount] = useState(1);
+// Helper to resolve active turn player in Multiplayer
+function getActiveTurnPlayer(mpSession: GameComponentProps['mpSession'], turnIdx: number) {
+  if (!mpSession || mpSession.players.length === 0) return null;
+  return mpSession.players[turnIdx % mpSession.players.length];
+}
+
+// 1. TEBAK KATA — Synchronized Stage, Clues & Winner in MP
+function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [deck] = useState(() => pickFreshDeck('tebak-kata', TEBAK_KATA_POOL, count, mpSeed));
+
+  const [localIdx, setLocalIdx] = useState(0);
+  const [localClueCount, setLocalClueCount] = useState(1);
   const [guess, setGuess] = useState('');
   const [score, setScore] = useState(0);
   const [msg, setMsg] = useState('');
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+  const clueCount = mpSession ? Math.max(1, Number(shared.data.clueCount ?? 1)) : localClueCount;
   const current = deck[idx];
+  const lastBanner = mpSession ? String(shared.data.lastBanner ?? '') : msg;
+
+  const handleOpenClue = () => {
+    const nextClue = Math.min(current.clues.length, clueCount + 1);
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', { patch: { clueCount: nextClue } });
+    } else {
+      setLocalClueCount(nextClue);
+    }
+  };
 
   const handleGuess = (e: React.FormEvent) => {
     e.preventDefault();
     if (guess.trim().toUpperCase() === current.word) {
       const pts = 180 - (clueCount - 1) * 40;
-      const nextScore = score + pts;
-      setScore(nextScore);
       playTone(720, 0.14);
       setGuess('');
-      setClueCount(1);
+      if (mpSession && sendMpAction) {
+        const isLast = idx + 1 >= deck.length;
+        void sendMpAction('sync-state', {
+          scoreDelta: pts,
+          advanceStage: !isLast,
+          resetData: { clueCount: 1, lastBanner: `Jawaban benar: ${current.word} (+${pts})` },
+          finish: isLast,
+        });
+        return;
+      }
+      const nextScore = score + pts;
+      setScore(nextScore);
+      setLocalClueCount(1);
       setMsg(`Tepat! +${pts} poin`);
       if (idx + 1 >= deck.length) {
         onFinish(nextScore, `Semua ${deck.length} stage Tebak Kata selesai dengan skor ${nextScore}!`, true);
-      } else setIdx((i) => i + 1);
+      } else setLocalIdx((i) => i + 1);
     } else {
       playTone(210, 0.15, 'sawtooth');
       setMsg('Belum pas! Coba buka clue tambahan atau tebak lagi.');
+    }
+  };
+
+  const handleSkip = () => {
+    if (mpSession && sendMpAction) {
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        advanceStage: !isLast,
+        resetData: { clueCount: 1, lastBanner: `Stage dilewati — jawaban: ${current.word}` },
+        finish: isLast,
+      });
+      return;
+    }
+    if (idx + 1 >= deck.length) onFinish(score, `Sesi ${deck.length} stage selesai! Skor: ${score}`, score >= 200);
+    else {
+      setLocalIdx((i) => i + 1);
+      setLocalClueCount(1);
+      setMsg(`Jawaban sebelumnya: ${current.word}`);
     }
   };
 
@@ -64,7 +122,9 @@ function TebakKataGame({ onFinish, sessionLength = 'medium' }: GameComponentProp
         <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">
           Stage {idx + 1}/{deck.length}
         </span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
+          {mpSession ? 'Rebutan Kelompok' : `Skor: ${score}`}
+        </span>
       </div>
       <div className="rounded-3xl bg-[#264A3D] text-[#FFFDF9] p-5 space-y-2.5">
         <p className="text-xs font-bold uppercase text-[#F4C66A]">Petunjuk Terbuka</p>
@@ -74,12 +134,12 @@ function TebakKataGame({ onFinish, sessionLength = 'medium' }: GameComponentProp
           </div>
         ))}
         {clueCount < current.clues.length && (
-          <button onClick={() => setClueCount((c) => c + 1)} className="text-xs font-bold text-[#F4C66A] underline">
+          <button onClick={handleOpenClue} className="text-xs font-bold text-[#F4C66A] underline">
             + Buka Clue Berikutnya (-40 bonus)
           </button>
         )}
       </div>
-      {msg && <p className="text-xs font-bold text-[#C96B45]">{msg}</p>}
+      {lastBanner && <p className="text-xs font-bold text-[#C96B45]">{lastBanner}</p>}
       <form onSubmit={handleGuess} className="flex gap-2">
         <input
           value={guess}
@@ -91,55 +151,103 @@ function TebakKataGame({ onFinish, sessionLength = 'medium' }: GameComponentProp
           Tebak
         </button>
       </form>
-      <button
-        onClick={() => {
-          if (idx + 1 >= deck.length) onFinish(score, `Sesi ${deck.length} stage selesai! Skor: ${score}`, score >= 200);
-          else {
-            setIdx((i) => i + 1);
-            setClueCount(1);
-            setMsg(`Jawaban sebelumnya: ${current.word}`);
-          }
-        }}
-        className="text-xs font-semibold text-[#6A6357] underline"
-      >
-        Lewati stage ini →
-      </button>
+      {(!mpSession || mpSession.hostId === currentUserId) && (
+        <button onClick={handleSkip} className="text-xs font-semibold text-[#6A6357] underline">
+          Lewati stage ini →
+        </button>
+      )}
     </div>
   );
 }
 
-// 2. SIAPA AKU? (12 identitas acak + pilihan diacak)
-function SiapaAkuGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 3, medium: 6, long: 10 });
+// 2. SIAPA AKU? — Synchronized Clues, Options & Answers
+function SiapaAkuGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 3, medium: 6, long: 10 });
   const [deck] = useState(() =>
-    pickFreshDeck('siapa-aku', SIAPA_AKU_POOL, count).map((card) => ({
+    pickFreshDeck('siapa-aku', SIAPA_AKU_POOL, count, mpSeed).map((card, i) => ({
       ...card,
-      options: shuffleArray(card.options),
+      options: shuffleArray(card.options, mpSeed !== undefined ? mpSeed + i * 19 : undefined),
     }))
   );
-  const [idx, setIdx] = useState(0);
-  const [revealed, setRevealed] = useState<number[]>([0]);
+  const [localIdx, setLocalIdx] = useState(0);
+  const [localRevealed, setLocalRevealed] = useState<number[]>([0]);
   const [score, setScore] = useState(0);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+  const revealed = mpSession
+    ? Array.isArray(shared.data.revealed)
+      ? (shared.data.revealed as number[])
+      : [0]
+    : localRevealed;
   const card = deck[idx];
+  const myMpAnswer = mpSession ? (shared.answers[currentUserId] as string | undefined) : undefined;
+  const answeredCount = mpSession ? Object.keys(shared.answers).length : 0;
+
+  const revealQA = (i: number) => {
+    if (revealed.includes(i)) return;
+    playSfx('pop', 0.65);
+    const next = [...revealed, i];
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', { patch: { revealed: next } });
+    } else {
+      setLocalRevealed(next);
+    }
+  };
 
   const pickOption = (opt: string) => {
     const ok = opt === card.answer;
-    const nextScore = score + (ok ? 150 - (revealed.length - 1) * 30 : 0);
-    setScore(nextScore);
+    const pts = ok ? Math.max(40, 150 - (revealed.length - 1) * 30) : 0;
     playTone(ok ? 700 : 220, 0.16);
+
+    if (mpSession && sendMpAction) {
+      if (myMpAnswer) return;
+      const willAllAnswer = answeredCount + 1 >= mpSession.players.length;
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        answer: opt,
+        scoreDelta: pts,
+        advanceStage: willAllAnswer && !isLast,
+        resetData: willAllAnswer ? { revealed: [0] } : undefined,
+        finish: willAllAnswer && isLast,
+      });
+      return;
+    }
+
+    const nextScore = score + pts;
+    setScore(nextScore);
     if (idx + 1 >= deck.length) {
       onFinish(nextScore, `Kamu menyelesaikan ${deck.length} stage Siapa Aku dengan skor ${nextScore}!`, nextScore >= deck.length * 70);
     } else {
-      setIdx((i) => i + 1);
-      setRevealed([0]);
+      setLocalIdx((i) => i + 1);
+      setLocalRevealed([0]);
     }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Stage {idx + 1}/{deck.length} {mpSession ? `· ${answeredCount}/${mpSession.players.length} menjawab` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                resetData: { revealed: [0] },
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="rounded-full bg-[#F4C66A] text-[#24231F] px-3.5 py-1"
+          >
+            Lanjut Stage →
+          </button>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+        )}
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-5 space-y-2.5">
         <p className="text-xs font-bold text-[#C96B45]">Tanya Jawab Ya/Tidak — Klik untuk bertanya:</p>
@@ -148,12 +256,7 @@ function SiapaAkuGame({ onFinish, sessionLength = 'medium' }: GameComponentProps
           return (
             <button
               key={item.q}
-              onClick={() => {
-                if (!isOpen) {
-                  playSfx('pop', 0.65);
-                  setRevealed((r) => [...r, i]);
-                }
-              }}
+              onClick={() => revealQA(i)}
               className="w-full text-left rounded-xl bg-white border border-[#24231F]/12 px-3.5 py-2.5 text-xs font-bold flex justify-between items-center"
             >
               <span>{item.q}</span>
@@ -166,7 +269,14 @@ function SiapaAkuGame({ onFinish, sessionLength = 'medium' }: GameComponentProps
       </div>
       <div className="grid grid-cols-2 gap-2.5">
         {card.options.map((opt) => (
-          <button key={opt} onClick={() => pickOption(opt)} className="temu-btn-secondary rounded-2xl py-3 text-xs font-bold">
+          <button
+            key={opt}
+            disabled={Boolean(myMpAnswer)}
+            onClick={() => pickOption(opt)}
+            className={`rounded-2xl py-3 text-xs font-bold transition ${
+              myMpAnswer === opt ? 'bg-[#264A3D] text-[#FFFDF9]' : 'temu-btn-secondary disabled:opacity-60'
+            }`}
+          >
             Aku adalah {opt}!
           </button>
         ))}
@@ -175,160 +285,252 @@ function SiapaAkuGame({ onFinish, sessionLength = 'medium' }: GameComponentProps
   );
 }
 
-// 3. TRUTH OR DARE (Shoe-shuffled no-repeat + panjang sesi)
-function TruthOrDareGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const targetCards = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [truthQueue, setTruthQueue] = useState(() => pickFreshDeck('tod-truth', TOD_POOL.truth, targetCards));
-  const [dareQueue, setDareQueue] = useState(() => pickFreshDeck('tod-dare', TOD_POOL.dare, targetCards));
-  const [card, setCard] = useState<{ type: 'truth' | 'dare'; text: string } | null>(null);
-  const [completed, setCompleted] = useState(0);
+// 3. TRUTH OR DARE — Synchronized Rotating Turn & Shared Active Card
+function TruthOrDareGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const targetCards = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [truthPool] = useState(() => pickFreshDeck('tod-truth', TOD_POOL.truth, targetCards + 6, mpSeed));
+  const [darePool] = useState(() => pickFreshDeck('tod-dare', TOD_POOL.dare, targetCards + 6, mpSeed));
+
+  const [localCard, setLocalCard] = useState<{ type: 'truth' | 'dare'; text: string } | null>(null);
+  const [localDrawIdx, setLocalDrawIdx] = useState(0);
+  const [localCompleted, setLocalCompleted] = useState(0);
   const [score, setScore] = useState(0);
 
+  const shared = getSharedMpState(mpSession);
+  const activePlayer = getActiveTurnPlayer(mpSession, shared.turnIdx);
+  const isMyTurn = !mpSession || mpSession.players.length <= 1 || activePlayer?.userId === currentUserId;
+  const completed = mpSession ? shared.stageIdx : localCompleted;
+  const drawIdx = mpSession ? Number(shared.data.drawIdx ?? 0) : localDrawIdx;
+  const card = mpSession
+    ? (shared.data.card as { type: 'truth' | 'dare'; text: string } | null) ?? null
+    : localCard;
+
   const draw = (type: 'truth' | 'dare') => {
+    if (!isMyTurn) return;
     playSfx('pop', 0.8);
-    if (type === 'truth') {
-      const pool = truthQueue.length > 0 ? truthQueue : pickFreshDeck('tod-truth', TOD_POOL.truth, targetCards);
-      const [first, ...rest] = pool;
-      setTruthQueue(rest);
-      setCard({ type: 'truth', text: first });
+    const list = type === 'truth' ? truthPool : darePool;
+    const picked = { type, text: list[drawIdx % list.length] };
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', { patch: { card: picked, drawIdx: drawIdx + 1 } });
     } else {
-      const pool = dareQueue.length > 0 ? dareQueue : pickFreshDeck('tod-dare', TOD_POOL.dare, targetCards);
-      const [first, ...rest] = pool;
-      setDareQueue(rest);
-      setCard({ type: 'dare', text: first });
+      setLocalCard(picked);
+      setLocalDrawIdx((d) => d + 1);
     }
+  };
+
+  const completeCard = () => {
+    playSfx('correct', 0.85);
+    if (mpSession && sendMpAction) {
+      const done = completed + 1 >= targetCards;
+      void sendMpAction('sync-state', {
+        scoreDelta: 80,
+        advanceStage: !done,
+        resetData: { card: null, drawIdx: drawIdx + 1 },
+        finish: done,
+      });
+      return;
+    }
+    const nextS = score + 80;
+    const nextC = localCompleted + 1;
+    setScore(nextS);
+    setLocalCompleted(nextC);
+    setLocalCard(null);
+    if (nextC >= targetCards) onFinish(nextS, `Hebat! Kamu menuntaskan ${targetCards} kartu Truth or Dare!`, true);
   };
 
   return (
     <div className="space-y-5 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {completed}/{targetCards}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor Keberanian: {score}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Stage {Math.min(completed + 1, targetCards)}/{targetCards}
+        </span>
+        {mpSession && activePlayer ? (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
+            Giliran: {activePlayer.displayName} {isMyTurn ? '(Kamu!)' : ''}
+          </span>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor Keberanian: {score}</span>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 max-w-md mx-auto">
-        <button onClick={() => draw('truth')} className="temu-btn-forest rounded-full py-3.5 text-sm font-bold">
+        <button
+          disabled={!isMyTurn}
+          onClick={() => draw('truth')}
+          className="temu-btn-forest rounded-full py-3.5 text-sm font-bold disabled:opacity-50"
+        >
           Pilih TRUTH
         </button>
-        <button onClick={() => draw('dare')} className="temu-btn-primary rounded-full py-3.5 text-sm font-bold">
+        <button
+          disabled={!isMyTurn}
+          onClick={() => draw('dare')}
+          className="temu-btn-primary rounded-full py-3.5 text-sm font-bold disabled:opacity-50"
+        >
           Pilih DARE
         </button>
       </div>
 
-      {card && (
+      {card ? (
         <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-6 space-y-4">
           <span className="inline-block rounded-full bg-[#F4C66A] px-3.5 py-0.5 text-xs font-extrabold uppercase">
-            {card.type}
+            {card.type} {mpSession && activePlayer ? `· Untuk ${activePlayer.displayName}` : ''}
           </span>
           <p className="text-lg font-extrabold leading-snug">{card.text}</p>
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={() => {
-                playSfx('correct', 0.85);
-                const nextS = score + 80;
-                const nextC = completed + 1;
-                setScore(nextS);
-                setCompleted(nextC);
-                setCard(null);
-                if (nextC >= targetCards) onFinish(nextS, `Hebat! Kamu menuntaskan ${targetCards} kartu Truth or Dare!`, true);
-              }}
-              className="temu-btn-forest rounded-full px-5 py-2 text-xs font-bold"
-            >
-              Selesai (+80)
-            </button>
-            <button onClick={() => draw(card.type)} className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold">
-              Acak Kartu Lain
-            </button>
-          </div>
+          {(isMyTurn || mpSession?.hostId === currentUserId) && (
+            <div className="flex justify-center gap-3">
+              <button onClick={completeCard} className="temu-btn-forest rounded-full px-5 py-2 text-xs font-bold">
+                Selesai (+80) &amp; Ganti Giliran
+              </button>
+              <button onClick={() => draw(card.type)} className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold">
+                Acak Kartu Lain
+              </button>
+            </div>
+          )}
         </div>
+      ) : (
+        mpSession &&
+        activePlayer && (
+          <p className="text-xs font-semibold text-[#6A6357]">
+            {isMyTurn ? 'Pilih TRUTH atau DARE untuk membuka kartu!' : `Menunggu ${activePlayer.displayName} memilih Truth atau Dare…`}
+          </p>
+        )
       )}
     </div>
   );
 }
 
-// 4. KATA TERLARANG (16 kartu acak + timer sesuai panjang sesi)
-function KataTerlarangGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const totalSec = sessionLength === 'short' ? 35 : sessionLength === 'long' ? 90 : 55;
-  const [deck] = useState(() => pickFreshDeck('kata-terlarang', TABOO_POOL, TABOO_POOL.length));
-  const [idx, setIdx] = useState(0);
+// 4. KATA TERLARANG — Rotating Explainer (only explainer sees the secret word + forbidden words!)
+function KataTerlarangGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const totalSec = effectiveLen === 'short' ? 35 : effectiveLen === 'long' ? 90 : 55;
+  const mpTargetCards = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
+  const [deck] = useState(() => pickFreshDeck('kata-terlarang', TABOO_POOL, TABOO_POOL.length, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [timeLeft, setTimeLeft] = useState(totalSec);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? shared.stageIdx : localIdx;
   const card = deck[idx % deck.length];
+  const explainer = getActiveTurnPlayer(mpSession, shared.turnIdx);
+  const isExplainer = !mpSession || mpSession.players.length <= 1 || explainer?.userId === currentUserId;
 
   useEffect(() => {
+    if (mpSession) return;
     const iv = setInterval(() => {
       setTimeLeft((t) => {
         if (t <= 1) {
           clearInterval(iv);
-          onFinish(score, `Waktu habis! Kamu melewati ${idx} kartu dengan skor ${score}.`, score >= 150);
+          onFinish(score, `Waktu habis! Kamu melewati ${localIdx} kartu dengan skor ${score}.`, score >= 150);
           return 0;
         }
         return t - 1;
       });
     }, 1000);
     return () => clearInterval(iv);
-  }, [score, idx, onFinish]);
+  }, [score, localIdx, onFinish, mpSession]);
+
+  const handleStep = (success: boolean) => {
+    playSfx(success ? 'correct' : 'wrong', 0.85);
+    if (mpSession && sendMpAction) {
+      const done = idx + 1 >= mpTargetCards;
+      void sendMpAction('sync-state', {
+        scoreDelta: success ? 100 : -30,
+        advanceStage: !done,
+        finish: done,
+      });
+      return;
+    }
+    setScore((s) => Math.max(0, s + (success ? 100 : -30)));
+    setLocalIdx((i) => i + 1);
+  };
 
   return (
     <div className="space-y-4 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Kartu #{idx + 1} · Skor: {score}</span>
-        <span className="rounded-full bg-[#24231F] text-[#FFFDF9] px-3.5 py-1">⏱️ {timeLeft}d</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Kartu #{idx + 1} {mpSession ? `/ ${mpTargetCards}` : `· Skor: ${score}`}
+        </span>
+        {mpSession && explainer ? (
+          <span className="rounded-full bg-[#24231F] text-[#FFFDF9] px-3.5 py-1">
+            Penjelas: {explainer.displayName} {isExplainer ? '(Kamu!)' : ''}
+          </span>
+        ) : (
+          <span className="rounded-full bg-[#24231F] text-[#FFFDF9] px-3.5 py-1">⏱️ {timeLeft}d</span>
+        )}
       </div>
-      <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-6 max-w-md mx-auto">
-        <span className="text-[11px] font-bold uppercase text-[#6A6357]">Jelaskan Kata Ini</span>
-        <div className="text-3xl font-extrabold text-[#264A3D] mt-1">{card.target}</div>
-        <div className="mt-4 pt-4 border-t border-[#24231F]/10">
-          <p className="text-xs font-bold text-[#C96B45] mb-2">JANGAN SEBUT KATA INI:</p>
-          <div className="flex justify-center flex-wrap gap-2">
-            {card.forbidden.map((f) => (
-              <span key={f} className="rounded-full bg-[#FCEEEF] border border-[#F1C5CE] px-3.5 py-1 text-xs font-bold">
-                {f}
-              </span>
-            ))}
+
+      {isExplainer ? (
+        <>
+          <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-6 max-w-md mx-auto">
+            <span className="text-[11px] font-bold uppercase text-[#6A6357]">Jelaskan Kata Ini ke Kelompokmu</span>
+            <div className="text-3xl font-extrabold text-[#264A3D] mt-1">{card.target}</div>
+            <div className="mt-4 pt-4 border-t border-[#24231F]/10">
+              <p className="text-xs font-bold text-[#C96B45] mb-2">JANGAN SEBUT KATA INI:</p>
+              <div className="flex justify-center flex-wrap gap-2">
+                {card.forbidden.map((f) => (
+                  <span key={f} className="rounded-full bg-[#FCEEEF] border border-[#F1C5CE] px-3.5 py-1 text-xs font-bold">
+                    {f}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
+          <div className="flex justify-center gap-3">
+            <button
+              onClick={() => handleStep(false)}
+              className="rounded-full bg-[#FCEEEF] border border-[#F1C5CE] px-5 py-2.5 text-xs font-bold text-[#C96B45]"
+            >
+              Kena Tabu (-30)
+            </button>
+            <button onClick={() => handleStep(true)} className="temu-btn-forest rounded-full px-6 py-2.5 text-xs font-bold">
+              Berhasil Ditebak (+100)
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="rounded-3xl bg-[#264A3D] text-[#FFFDF9] p-8 max-w-md mx-auto space-y-2">
+          <div className="text-xs font-bold uppercase text-[#F4C66A]">Giliran Menebak!</div>
+          <p className="text-base font-extrabold">
+            Dengarkan {explainer?.displayName} menjelaskan kata rahasianya di Voice Room, lalu tebak bersama!
+          </p>
+          <p className="text-xs opacity-75">Peran penjelas otomatis bergantian tiap kartu.</p>
         </div>
-      </div>
-      <div className="flex justify-center gap-3">
-        <button
-          onClick={() => {
-            setScore((s) => Math.max(0, s - 30));
-            setIdx((i) => i + 1);
-            playSfx('wrong', 0.85);
-          }}
-          className="rounded-full bg-[#FCEEEF] border border-[#F1C5CE] px-5 py-2.5 text-xs font-bold text-[#C96B45]"
-        >
-          Kena Tabu (-30)
-        </button>
-        <button
-          onClick={() => {
-            setScore((s) => s + 100);
-            setIdx((i) => i + 1);
-            playSfx('correct', 0.85);
-          }}
-          className="temu-btn-forest rounded-full px-6 py-2.5 text-xs font-bold"
-        >
-          Berhasil Ditebak (+100)
-        </button>
-      </div>
+      )}
     </div>
   );
 }
 
-// 5. RANKING TEMAN (10 prompt kocak acak + urutan item diacak)
-function RankingTemanGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 3, medium: 5, long: 8 });
+// 5. RANKING TEMAN — Synchronized Prompt & Live Group Rankings
+function RankingTemanGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 3, medium: 5, long: 8 });
   const [deck] = useState(() =>
-    pickFreshDeck('ranking-teman', RANKING_POOL, count).map((p) => ({
+    pickFreshDeck('ranking-teman', RANKING_POOL, count, mpSeed).map((p, i) => ({
       prompt: p.prompt,
-      items: shuffleArray(p.items),
+      items: shuffleArray(p.items, mpSeed !== undefined ? mpSeed + i * 31 : undefined),
     }))
   );
-  const [pIdx, setPIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useState(0);
+  const shared = getSharedMpState(mpSession);
+  const pIdx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+
   const [order, setOrder] = useState<string[]>(deck[0].items);
   const [score, setScore] = useState(0);
 
+  useEffect(() => {
+    setOrder(deck[pIdx].items);
+  }, [pIdx, deck]);
+
+  const mySubmitted = Boolean(mpSession && shared.answers[currentUserId]);
+  const submittedCount = mpSession ? Object.keys(shared.answers).length : 0;
+
   const move = (index: number, delta: -1 | 1) => {
+    if (mySubmitted) return;
     const target = index + delta;
     if (target < 0 || target >= order.length) return;
     playSfx('tick', 0.5);
@@ -338,23 +540,49 @@ function RankingTemanGame({ onFinish, sessionLength = 'medium' }: GameComponentP
   };
 
   const lockRanking = () => {
+    playSfx('correct', 0.8);
+    if (mpSession && sendMpAction) {
+      const willAllFinish = submittedCount + 1 >= mpSession.players.length;
+      const isLast = pIdx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        answer: order[0],
+        scoreDelta: 120,
+        advanceStage: willAllFinish && !isLast,
+        finish: willAllFinish && isLast,
+      });
+      return;
+    }
     const nextScore = score + 120;
     setScore(nextScore);
-    playSfx('correct', 0.8);
     if (pIdx + 1 >= deck.length) {
       onFinish(nextScore, `Semua ${deck.length} stage ranking selesai! #1 pilihan terakhir: "${order[0]}".`, true);
     } else {
-      const next = pIdx + 1;
-      setPIdx(next);
-      setOrder(deck[next].items);
+      setLocalIdx(pIdx + 1);
     }
   };
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between text-xs font-bold text-[#6A6357]">
-        <span>Stage {pIdx + 1}/{deck.length}</span>
-        <span>Skor: {score}</span>
+        <span>
+          Stage {pIdx + 1}/{deck.length}{' '}
+          {mpSession ? `· ${submittedCount}/${mpSession.players.length} terkunci` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: pIdx + 1 < deck.length,
+                finish: pIdx + 1 >= deck.length,
+              })
+            }
+            className="text-[#C96B45] font-extrabold underline"
+          >
+            Lanjut Stage →
+          </button>
+        ) : (
+          <span>Skor: {score}</span>
+        )}
       </div>
       <div className="rounded-2xl bg-[#264A3D] text-[#FFFDF9] p-4 text-sm font-bold">{deck[pIdx].prompt}</div>
       <div className="space-y-2.5">
@@ -377,47 +605,93 @@ function RankingTemanGame({ onFinish, sessionLength = 'medium' }: GameComponentP
           </div>
         ))}
       </div>
-      <button onClick={lockRanking} className="w-full temu-btn-primary rounded-full py-3 text-sm font-bold">
-        Kunci Peringkat &amp; Lanjut!
+      <button
+        disabled={mySubmitted}
+        onClick={lockRanking}
+        className="w-full temu-btn-primary rounded-full py-3 text-sm font-bold disabled:opacity-55"
+      >
+        {mySubmitted ? 'Peringkat Terkunci! Menunggu teman lain…' : 'Kunci Peringkat & Lanjut!'}
       </button>
     </div>
   );
 }
 
-// 6. TEBAK EMOJI (16 teka-teki acak + opsi A/B/C/D diacak)
-function TebakEmojiGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 5, medium: 8, long: 14 });
+// 6. TEBAK EMOJI — Synchronized Questions, Shuffled Options & Group Progression
+function TebakEmojiGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() =>
-    pickFreshDeck('tebak-emoji', EMOJI_POOL, count).map((it) => {
-      const shuf = shuffleQuizOptions(it.options, it.ans);
+    pickFreshDeck('tebak-emoji', EMOJI_POOL, count, mpSeed).map((it, idx) => {
+      const shuf = shuffleQuizOptions(it.options, it.ans, mpSeed !== undefined ? mpSeed + idx * 17 : undefined);
       return { emoji: it.emoji, options: shuf.options, ans: shuf.answerIndex };
     })
   );
-  const [idx, setIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useState(0);
   const [score, setScore] = useState(0);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const item = deck[idx];
+  const myAnswer = mpSession ? (shared.answers[currentUserId] as number | undefined) : undefined;
+  const answeredCount = mpSession ? Object.keys(shared.answers).length : 0;
 
   const pick = (i: number) => {
     const ok = i === item.ans;
+    playTone(ok ? 720 : 210, 0.14);
+    if (mpSession && sendMpAction) {
+      if (myAnswer !== undefined) return;
+      const allDone = answeredCount + 1 >= mpSession.players.length;
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        answer: i,
+        scoreDelta: ok ? 100 : 0,
+        advanceStage: allDone && !isLast,
+        finish: allDone && isLast,
+      });
+      return;
+    }
     const next = score + (ok ? 100 : 0);
     setScore(next);
-    playTone(ok ? 720 : 210, 0.14);
     if (idx + 1 >= deck.length) onFinish(next, `Skor Tebak Emoji (${deck.length} stage): ${next}/${deck.length * 100}!`, next >= deck.length * 60);
-    else setIdx((k) => k + 1);
+    else setLocalIdx((k) => k + 1);
   };
 
   return (
     <div className="space-y-5 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor {score}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Stage {idx + 1}/{deck.length} {mpSession ? `· ${answeredCount}/${mpSession.players.length} menjawab` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="rounded-full bg-[#F4C66A] text-[#24231F] px-3.5 py-1"
+          >
+            Soal Berikutnya →
+          </button>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor {score}</span>
+        )}
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 py-8 text-5xl tracking-widest">
         {item.emoji}
       </div>
       <div className="grid grid-cols-2 gap-3">
         {item.options.map((o, i) => (
-          <button key={o} onClick={() => pick(i)} className="temu-btn-secondary rounded-2xl py-3.5 text-sm font-bold">
+          <button
+            key={o}
+            disabled={myAnswer !== undefined}
+            onClick={() => pick(i)}
+            className={`rounded-2xl py-3.5 text-sm font-bold transition ${
+              myAnswer === i ? 'bg-[#264A3D] text-[#FFFDF9]' : 'temu-btn-secondary disabled:opacity-60'
+            }`}
+          >
             {o}
           </button>
         ))}
@@ -426,52 +700,82 @@ function TebakEmojiGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
   );
 }
 
-// 7. WOULD YOU RATHER (14 dilema Indonesia acak + multi-stage)
-function WouldYouRatherGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [deck] = useState(() => pickFreshDeck('would-you-rather', WYR_POOL, count));
-  const [idx, setIdx] = useState(0);
-  const [chosen, setChosen] = useState<'a' | 'b' | null>(null);
+// 7. WOULD YOU RATHER — Real Synchronized Group Poll Percentages!
+function WouldYouRatherGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [deck] = useState(() => pickFreshDeck('would-you-rather', WYR_POOL, count, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
+  const [localChosen, setLocalChosen] = useState<'a' | 'b' | null>(null);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const item = deck[idx];
+
+  const chosen = mpSession ? ((shared.votes[currentUserId] as 'a' | 'b' | undefined) ?? null) : localChosen;
+  const voteEntries = Object.values(shared.votes);
+  const votesA = voteEntries.filter((v) => v === 'a').length;
+  const votesB = voteEntries.filter((v) => v === 'b').length;
+  const totalVotes = votesA + votesB;
+  const pctA = mpSession && totalVotes > 0 ? Math.round((votesA / totalVotes) * 100) : item.pctA;
+
+  const choose = (val: 'a' | 'b') => {
+    playSfx(val === 'a' ? 'pop' : 'pop2', 0.8);
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', { vote: val, scoreDelta: chosen ? 0 : 50 });
+    } else {
+      setLocalChosen(val);
+    }
+  };
 
   return (
     <div className="space-y-4">
-      <div className="text-xs font-extrabold text-center text-[#6A6357]">Stage {idx + 1}/{deck.length}</div>
+      <div className="text-xs font-extrabold text-center text-[#6A6357]">
+        Stage {idx + 1}/{deck.length} {mpSession ? `· ${totalVotes}/${mpSession.players.length} memilih` : ''}
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <button
-          onClick={() => {
-            setChosen('a');
-            playSfx('pop', 0.8);
-          }}
+          onClick={() => choose('a')}
           className={`rounded-3xl p-6 border-2 text-left transition ${
             chosen === 'a' ? 'bg-[#C96B45] text-[#FFFDF9] border-[#C96B45]' : 'bg-[#FFF5EF] border-[#F0C8B5] hover:border-[#C96B45]'
           }`}
         >
           <span className="text-xs font-bold uppercase opacity-75">Pilihan A</span>
           <p className="mt-2 text-base font-extrabold">{item.a}</p>
-          {chosen && <div className="mt-3 text-xl font-extrabold">{item.pctA}% memilih ini</div>}
+          {chosen && (
+            <div className="mt-3 text-xl font-extrabold">
+              {pctA}% {mpSession ? `(${votesA} suara)` : 'memilih ini'}
+            </div>
+          )}
         </button>
         <button
-          onClick={() => {
-            setChosen('b');
-            playSfx('pop2', 0.8);
-          }}
+          onClick={() => choose('b')}
           className={`rounded-3xl p-6 border-2 text-left transition ${
             chosen === 'b' ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]' : 'bg-[#F2F8F4] border-[#BBD9C6] hover:border-[#264A3D]'
           }`}
         >
           <span className="text-xs font-bold uppercase opacity-75">Pilihan B</span>
           <p className="mt-2 text-base font-extrabold">{item.b}</p>
-          {chosen && <div className="mt-3 text-xl font-extrabold">{100 - item.pctA}% memilih ini</div>}
+          {chosen && (
+            <div className="mt-3 text-xl font-extrabold">
+              {100 - pctA}% {mpSession ? `(${votesB} suara)` : 'memilih ini'}
+            </div>
+          )}
         </button>
       </div>
-      {chosen && (
+      {chosen && (!mpSession || mpSession.hostId === currentUserId || totalVotes >= mpSession.players.length) && (
         <button
           onClick={() => {
+            if (mpSession && sendMpAction) {
+              const isLast = idx + 1 >= deck.length;
+              void sendMpAction('sync-state', { advanceStage: !isLast, finish: isLast });
+              return;
+            }
             if (idx + 1 >= deck.length) onFinish(deck.length * 50, `Semua ${deck.length} dilema Nusantara sudah kamu pilih!`, true);
             else {
-              setIdx((i) => i + 1);
-              setChosen(null);
+              setLocalIdx((i) => i + 1);
+              setLocalChosen(null);
             }
           }}
           className="w-full temu-btn-primary rounded-full py-3 text-sm font-bold"
@@ -483,25 +787,48 @@ function WouldYouRatherGame({ onFinish, sessionLength = 'medium' }: GameComponen
   );
 }
 
-// 8. TEBAK LAGU (8 melodi Nusantara bebas royalti acak + pilihan diacak)
-function TebakLaguGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 3, medium: 5, long: 8 });
+// 8. TEBAK LAGU — Synchronized Melody & Group Answers
+function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 3, medium: 5, long: 8 });
   const [deck] = useState(() =>
-    pickFreshDeck('tebak-lagu', SONG_POOL, count).map((s) => ({
+    pickFreshDeck('tebak-lagu', SONG_POOL, count, mpSeed).map((s, i) => ({
       ...s,
-      options: shuffleArray(s.options),
+      options: shuffleArray(s.options, mpSeed !== undefined ? mpSeed + i * 23 : undefined),
     }))
   );
-  const [idx, setIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const song = deck[idx];
+  const myAnswer = mpSession ? (shared.answers[currentUserId] as string | undefined) : undefined;
+  const answeredCount = mpSession ? Object.keys(shared.answers).length : 0;
 
   return (
     <div className="space-y-4 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Stage {idx + 1}/{deck.length} {mpSession ? `· ${answeredCount}/${mpSession.players.length} menjawab` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="rounded-full bg-[#F4C66A] text-[#24231F] px-3.5 py-1"
+          >
+            Lagu Berikutnya →
+          </button>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+        )}
       </div>
       <div className="rounded-3xl bg-[#264A3D] text-[#FFFDF9] p-6 space-y-3">
         <Music className="h-8 w-8 mx-auto text-[#F4C66A]" />
@@ -533,15 +860,29 @@ function TebakLaguGame({ onFinish, sessionLength = 'medium' }: GameComponentProp
         {song.options.map((opt) => (
           <button
             key={opt}
+            disabled={Boolean(myAnswer)}
             onClick={() => {
               const ok = opt === song.title;
+              playTone(ok ? 740 : 200, 0.15);
+              if (mpSession && sendMpAction) {
+                const allDone = answeredCount + 1 >= mpSession.players.length;
+                const isLast = idx + 1 >= deck.length;
+                void sendMpAction('sync-state', {
+                  answer: opt,
+                  scoreDelta: ok ? 120 : 0,
+                  advanceStage: allDone && !isLast,
+                  finish: allDone && isLast,
+                });
+                return;
+              }
               const next = score + (ok ? 120 : 0);
               setScore(next);
-              playTone(ok ? 740 : 200, 0.15);
               if (idx + 1 >= deck.length) onFinish(next, `Skor Tebak Lagu (${deck.length} stage): ${next}!`, next >= deck.length * 70);
-              else setIdx((i) => i + 1);
+              else setLocalIdx((i) => i + 1);
             }}
-            className="temu-btn-secondary rounded-2xl py-3 text-xs font-bold"
+            className={`rounded-2xl py-3 text-xs font-bold transition ${
+              myAnswer === opt ? 'bg-[#264A3D] text-[#FFFDF9]' : 'temu-btn-secondary disabled:opacity-60'
+            }`}
           >
             {opt}
           </button>
@@ -551,28 +892,45 @@ function TebakLaguGame({ onFinish, sessionLength = 'medium' }: GameComponentProp
   );
 }
 
-// 9. TEBAK GAMBAR (14 rebus visual acak + multi-stage)
-function TebakGambarGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [deck] = useState(() => pickFreshDeck('tebak-gambar', REBUS_POOL, count));
-  const [idx, setIdx] = useState(0);
+// 9. TEBAK GAMBAR — Synchronized Rebus Visual Race
+function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [deck] = useState(() => pickFreshDeck('tebak-gambar', REBUS_POOL, count, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
   const [input, setInput] = useState('');
-  const [showHint, setShowHint] = useState(false);
+  const [localShowHint, setLocalShowHint] = useState(false);
   const [score, setScore] = useState(0);
   const [err, setErr] = useState('');
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+  const showHint = mpSession ? Boolean(shared.data.showHint) : localShowHint;
   const item = deck[idx];
 
   const check = (e: React.FormEvent) => {
     e.preventDefault();
     if (input.trim().toUpperCase() === item.answer) {
-      const next = score + (showHint ? 80 : 120);
-      setScore(next);
+      const pts = showHint ? 80 : 120;
       setInput('');
-      setShowHint(false);
       setErr('');
       playSfx('correct', 0.85);
+      if (mpSession && sendMpAction) {
+        const isLast = idx + 1 >= deck.length;
+        void sendMpAction('sync-state', {
+          scoreDelta: pts,
+          advanceStage: !isLast,
+          resetData: { showHint: false },
+          finish: isLast,
+        });
+        return;
+      }
+      const next = score + pts;
+      setScore(next);
+      setLocalShowHint(false);
       if (idx + 1 >= deck.length) onFinish(next, `Semua ${deck.length} stage Tebak Gambar terpecahkan! Skor: ${next}`, true);
-      else setIdx((i) => i + 1);
+      else setLocalIdx((i) => i + 1);
     } else {
       playSfx('wrong', 0.7);
       setErr('Belum tepat — perhatikan gabungan ikonnya!');
@@ -583,14 +941,22 @@ function TebakGambarGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
     <div className="space-y-4 text-center">
       <div className="flex justify-between text-xs font-extrabold">
         <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor {score}</span>
+        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
+          {mpSession ? 'Rebutan Cepat' : `Skor ${score}`}
+        </span>
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-8">
         <div className="text-4xl font-extrabold">{item.visual}</div>
         {showHint ? (
           <p className="mt-3 text-xs font-bold text-[#264A3D]">Hint: {item.hint}</p>
         ) : (
-          <button onClick={() => setShowHint(true)} className="mt-3 text-xs font-bold text-[#C96B45] underline">
+          <button
+            onClick={() => {
+              if (mpSession && sendMpAction) void sendMpAction('sync-state', { patch: { showHint: true } });
+              else setLocalShowHint(true);
+            }}
+            className="mt-3 text-xs font-bold text-[#C96B45] underline"
+          >
             Buka Hint (-40 poin)
           </button>
         )}
@@ -607,37 +973,78 @@ function TebakGambarGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
           Cek
         </button>
       </form>
-      <button
-        onClick={() => {
-          setShowHint(false);
-          setErr('');
-          if (idx + 1 >= deck.length) onFinish(score, `Tebak gambar selesai! Skor: ${score}`, score >= 160);
-          else setIdx((i) => i + 1);
-        }}
-        className="text-xs text-[#6A6357] underline font-semibold"
-      >
-        Lewati stage ini (Jawaban: {showHint ? item.answer : 'lewati'})
-      </button>
+      {(!mpSession || mpSession.hostId === currentUserId) && (
+        <button
+          onClick={() => {
+            setErr('');
+            if (mpSession && sendMpAction) {
+              const isLast = idx + 1 >= deck.length;
+              void sendMpAction('sync-state', {
+                advanceStage: !isLast,
+                resetData: { showHint: false },
+                finish: isLast,
+              });
+              return;
+            }
+            setLocalShowHint(false);
+            if (idx + 1 >= deck.length) onFinish(score, `Tebak gambar selesai! Skor: ${score}`, score >= 160);
+            else setLocalIdx((i) => i + 1);
+          }}
+          className="text-xs text-[#6A6357] underline font-semibold"
+        >
+          Lewati stage ini
+        </button>
+      )}
     </div>
   );
 }
 
-// 10. CERITA BERANTAI (8 premis acak + target babak sesuai Cepat/Sedang/Panjang)
-function CeritaBerantaiGame({ onFinish, currentUserName, sessionLength = 'medium' }: GameComponentProps) {
-  const maxLines = getStageCount(sessionLength, { short: 4, medium: 7, long: 11 });
-  const [starter] = useState(() => pickFreshDeck('cerita-berantai', STORY_STARTERS_POOL, 1)[0]);
-  const [sentences, setSentences] = useState<{ author: string; text: string }[]>([
+// 10. CERITA BERANTAI — Synchronized Group Story with Rotating Turns
+function CeritaBerantaiGame({
+  onFinish,
+  mpSession,
+  sendMpAction,
+  currentUserId,
+  currentUserName,
+  sessionLength = 'medium',
+}: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const maxLines = getStageCount(effectiveLen, { short: 4, medium: 7, long: 11 });
+  const [starter] = useState(() => pickFreshDeck('cerita-berantai', STORY_STARTERS_POOL, 1, mpSeed)[0]);
+  const [localSentences, setLocalSentences] = useState<{ author: string; text: string }[]>([
     { author: 'TEMU Narrator', text: starter },
   ]);
   const [draft, setDraft] = useState('');
 
+  const shared = getSharedMpState(mpSession);
+  const activePlayer = getActiveTurnPlayer(mpSession, shared.turnIdx);
+  const isMyTurn = !mpSession || mpSession.players.length <= 1 || activePlayer?.userId === currentUserId;
+  const sentences = mpSession
+    ? [
+        { author: 'TEMU Narrator', text: starter },
+        ...shared.entries.map((e) => ({ author: e.displayName, text: e.text })),
+      ]
+    : localSentences;
+
   const addSentence = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim()) return;
-    const next = [...sentences, { author: currentUserName, text: draft.trim() }];
-    setSentences(next);
-    setDraft('');
+    if (!draft.trim() || !isMyTurn) return;
     playSfx('pop', 0.8);
+    const trimmed = draft.trim();
+    setDraft('');
+    if (mpSession && sendMpAction) {
+      const done = sentences.length + 1 >= maxLines;
+      void sendMpAction('sync-state', {
+        appendEntry: { text: trimmed },
+        scoreDelta: 40,
+        rotateTurn: true,
+        finish: done,
+      });
+      return;
+    }
+    const next = [...localSentences, { author: currentUserName, text: trimmed }];
+    setLocalSentences(next);
     if (next.length >= maxLines) {
       onFinish(maxLines * 40, `Cerita berantai ${maxLines} babak selesai! Kisah absurd yang seru tercipta.`, true);
     }
@@ -645,8 +1052,15 @@ function CeritaBerantaiGame({ onFinish, currentUserName, sessionLength = 'medium
 
   return (
     <div className="space-y-4">
-      <div className="text-xs font-extrabold">
-        Babak {sentences.length}/{maxLines} — Lanjutkan kisahnya dengan 1 kalimat kocak!
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span>
+          Babak {sentences.length}/{maxLines} — Lanjutkan kisahnya dengan 1 kalimat kocak!
+        </span>
+        {mpSession && activePlayer && (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3 py-0.5">
+            Giliran: {activePlayer.displayName} {isMyTurn ? '(Kamu!)' : ''}
+          </span>
+        )}
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-5 space-y-2.5 max-h-64 overflow-y-auto">
         {sentences.map((s, i) => (
@@ -658,11 +1072,14 @@ function CeritaBerantaiGame({ onFinish, currentUserName, sessionLength = 'medium
       <form onSubmit={addSentence} className="flex gap-2">
         <input
           value={draft}
+          disabled={!isMyTurn}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Tulis 1 kalimat lanjutan cerita…"
-          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm"
+          placeholder={
+            isMyTurn ? 'Tulis 1 kalimat lanjutan cerita…' : `Menunggu giliran ${activePlayer?.displayName ?? 'teman'}…`
+          }
+          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm disabled:opacity-60"
         />
-        <button type="submit" className="temu-btn-primary rounded-full px-5 text-xs font-bold">
+        <button type="submit" disabled={!isMyTurn} className="temu-btn-primary rounded-full px-5 text-xs font-bold disabled:opacity-50">
           Sambung!
         </button>
       </form>
@@ -670,23 +1087,39 @@ function CeritaBerantaiGame({ onFinish, currentUserName, sessionLength = 'medium
   );
 }
 
-// 11. DEBAT RECEH (12 mosi acak + multi-ronde)
-function DebatRecehGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 2, medium: 4, long: 7 });
-  const [deck] = useState(() => pickFreshDeck('debat-receh', DEBAT_POOL, count));
-  const [mIdx, setMIdx] = useState(0);
+// 11. DEBAT RECEH — Synchronized Motion & Live PRO/KONTRA Group Arguments
+function DebatRecehGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 2, medium: 4, long: 7 });
+  const [deck] = useState(() => pickFreshDeck('debat-receh', DEBAT_POOL, count, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
   const [side, setSide] = useState<'pro' | 'kontra'>('pro');
   const [arg, setArg] = useState('');
-  const [args, setArgs] = useState<{ side: string; text: string }[]>([]);
+  const [localArgs, setLocalArgs] = useState<{ author?: string; side: string; text: string }[]>([]);
   const [totalArgs, setTotalArgs] = useState(0);
+
+  const shared = getSharedMpState(mpSession);
+  const mIdx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+  const args = mpSession
+    ? shared.entries.map((e) => ({ author: e.displayName, side: e.tag ?? 'PRO', text: e.text }))
+    : localArgs;
 
   const submitArg = (e: React.FormEvent) => {
     e.preventDefault();
     if (!arg.trim()) return;
-    setArgs((a) => [...a, { side: side === 'pro' ? 'PRO' : 'KONTRA', text: arg.trim() }]);
-    setTotalArgs((n) => n + 1);
-    setArg('');
     playSfx('pop', 0.75);
+    const trimmed = arg.trim();
+    setArg('');
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', {
+        appendEntry: { text: trimmed, tag: side === 'pro' ? 'PRO' : 'KONTRA' },
+        scoreDelta: 40,
+      });
+      return;
+    }
+    setLocalArgs((a) => [...a, { side: side === 'pro' ? 'PRO' : 'KONTRA', text: trimmed }]);
+    setTotalArgs((n) => n + 1);
   };
 
   return (
@@ -726,51 +1159,87 @@ function DebatRecehGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
           Lempar Argumen
         </button>
       </form>
-      <div className="space-y-1.5">
+      <div className="space-y-1.5 max-h-52 overflow-y-auto">
         {args.map((a, i) => (
           <div key={i} className="rounded-xl bg-[#FFF7E8] border border-[#24231F]/8 px-3 py-2 text-xs">
-            <strong className="text-[#C96B45]">{a.side}:</strong> {a.text}
+            <strong className="text-[#C96B45]">
+              [{a.side}] {a.author ? `${a.author}:` : ''}
+            </strong>{' '}
+            {a.text}
           </div>
         ))}
       </div>
-      <div className="flex justify-between pt-2">
-        {mIdx + 1 < deck.length ? (
+      {(!mpSession || mpSession.hostId === currentUserId) && (
+        <div className="flex justify-between pt-2">
+          {mIdx + 1 < deck.length ? (
+            <button
+              onClick={() => {
+                playSfx('switch', 0.7);
+                if (mpSession && sendMpAction) {
+                  void sendMpAction('sync-state', { advanceStage: true, clearEntries: true });
+                } else {
+                  setLocalIdx((m) => m + 1);
+                  setLocalArgs([]);
+                }
+              }}
+              className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold"
+            >
+              Lanjut Mosi Berikutnya →
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             onClick={() => {
-              playSfx('switch', 0.7);
-              setMIdx((m) => m + 1);
-              setArgs([]);
+              if (mpSession && sendMpAction) {
+                void sendMpAction('sync-state', { finish: true });
+              } else {
+                onFinish(
+                  150 + totalArgs * 40,
+                  `Sidang Debat Receh (${mIdx + 1} mosi) selesai dengan ${totalArgs} argumen!`,
+                  true
+                );
+              }
             }}
-            className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-bold"
+            className="temu-btn-forest rounded-full px-5 py-2 text-xs font-bold"
           >
-            Lanjut Mosi Berikutnya →
+            Selesaikan Sidang
           </button>
-        ) : (
-          <span />
-        )}
-        <button
-          onClick={() =>
-            onFinish(150 + totalArgs * 40, `Sidang Debat Receh (${mIdx + 1} mosi) selesai dengan ${totalArgs} argumen!`, true)
-          }
-          className="temu-btn-forest rounded-full px-5 py-2 text-xs font-bold"
-        >
-          Selesaikan Sidang
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
 
-// 12. HOT SEAT (15 pertanyaan acak + timer Cepat/Sedang/Panjang)
-function HotSeatGame({ onFinish, currentUserName, sessionLength = 'medium' }: GameComponentProps) {
-  const totalSec = sessionLength === 'short' ? 40 : sessionLength === 'long' ? 100 : 65;
-  const [queue, setQueue] = useState(() => pickFreshDeck('hot-seat', HOT_SEAT_POOL, HOT_SEAT_POOL.length));
-  const [idx, setIdx] = useState(0);
+// 12. HOT SEAT — Rotating Seat Holder + Shared Question Queue
+function HotSeatGame({
+  onFinish,
+  mpSession,
+  sendMpAction,
+  currentUserId,
+  currentUserName,
+  sessionLength = 'medium',
+}: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const totalSec = effectiveLen === 'short' ? 40 : effectiveLen === 'long' ? 100 : 65;
+  const mpTarget = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
+  const [baseQueue] = useState(() => pickFreshDeck('hot-seat', HOT_SEAT_POOL, HOT_SEAT_POOL.length, mpSeed));
+  const [localQueue, setLocalQueue] = useState(baseQueue);
+  const [localIdx, setLocalIdx] = useState(0);
   const [customQ, setCustomQ] = useState('');
   const [timeLeft, setTimeLeft] = useState(totalSec);
   const [answered, setAnswered] = useState(0);
 
+  const shared = getSharedMpState(mpSession);
+  const seatPlayer = getActiveTurnPlayer(mpSession, shared.turnIdx);
+  const isOnSeat = !mpSession || mpSession.players.length <= 1 || seatPlayer?.userId === currentUserId;
+  const mpCustomQs = shared.entries.map((e) => e.text);
+  const queue = mpSession ? [...mpCustomQs, ...baseQueue] : localQueue;
+  const idx = mpSession ? shared.stageIdx : localIdx;
+
   useEffect(() => {
+    if (mpSession) return;
     const iv = setInterval(() => {
       setTimeLeft((t) => {
         if (t <= 1) {
@@ -782,34 +1251,53 @@ function HotSeatGame({ onFinish, currentUserName, sessionLength = 'medium' }: Ga
       });
     }, 1000);
     return () => clearInterval(iv);
-  }, [answered, currentUserName, onFinish]);
+  }, [answered, currentUserName, onFinish, mpSession]);
 
   return (
     <div className="space-y-4 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span>Di Kursi Panas: {currentUserName} · Dijawab: {answered}</span>
-        <span className="rounded-full bg-[#C96B45] text-white px-3.5 py-1">⏱️ {timeLeft}d</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span>
+          Di Kursi Panas: {mpSession ? seatPlayer?.displayName : currentUserName} ·{' '}
+          {mpSession ? `Stage ${idx + 1}/${mpTarget}` : `Dijawab: ${answered}`}
+        </span>
+        {!mpSession && <span className="rounded-full bg-[#C96B45] text-white px-3.5 py-1">⏱️ {timeLeft}d</span>}
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-7">
         <p className="text-xl font-extrabold">{queue[idx % queue.length]}</p>
       </div>
-      <button
-        onClick={() => {
-          setAnswered((a) => a + 1);
-          setIdx((i) => i + 1);
-          playSfx('correct', 0.8);
-        }}
-        className="temu-btn-primary rounded-full px-7 py-3 text-sm font-bold"
-      >
-        Sudah Dijawab! Pertanyaan Berikutnya (+50)
-      </button>
+      {(isOnSeat || mpSession?.hostId === currentUserId) && (
+        <button
+          onClick={() => {
+            playSfx('correct', 0.8);
+            if (mpSession && sendMpAction) {
+              const done = idx + 1 >= mpTarget;
+              void sendMpAction('sync-state', {
+                scoreDelta: 50,
+                advanceStage: !done,
+                finish: done,
+              });
+            } else {
+              setAnswered((a) => a + 1);
+              setLocalIdx((i) => i + 1);
+            }
+          }}
+          className="temu-btn-primary rounded-full px-7 py-3 text-sm font-bold"
+        >
+          Sudah Dijawab! Ganti Giliran (+50)
+        </button>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!customQ.trim()) return;
-          setQueue((q) => [q[idx % q.length], customQ.trim(), ...q.slice(1)]);
+          const q = customQ.trim();
           setCustomQ('');
           playSfx('pop', 0.65);
+          if (mpSession && sendMpAction) {
+            void sendMpAction('sync-state', { appendEntry: { text: q } });
+          } else {
+            setLocalQueue((prev) => [prev[idx % prev.length], q, ...prev.slice(1)]);
+          }
         }}
         className="flex gap-2 pt-2"
       >
@@ -827,21 +1315,28 @@ function HotSeatGame({ onFinish, currentUserName, sessionLength = 'medium' }: Ga
   );
 }
 
-// 13. TEBAK SUARA — 20 Rekaman Suara Asli (Real Field Audio!) + Anti-Ulang
-function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 5, medium: 8, long: 14 });
+// 13. TEBAK SUARA — Synchronized Field Recordings & Group Answers
+function TebakSuaraGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() =>
-    pickFreshDeck('tebak-suara-real', SFX_POOL, count).map((s) => ({
+    pickFreshDeck('tebak-suara-real', SFX_POOL, count, mpSeed).map((s, i) => ({
       ...s,
-      options: shuffleArray(s.options),
+      options: shuffleArray(s.options, mpSeed !== undefined ? mpSeed + i * 29 : undefined),
     }))
   );
-  const [idx, setIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const item = deck[idx];
+  const mpPicked = mpSession ? (shared.answers[currentUserId] as string | undefined) : undefined;
+  const answeredCount = mpSession ? Object.keys(shared.answers).length : 0;
 
   const stopAudio = () => {
     if (audioRef.current) {
@@ -853,6 +1348,7 @@ function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
   };
 
   useEffect(() => {
+    setPicked(null);
     return () => stopAudio();
   }, [idx]);
 
@@ -872,6 +1368,22 @@ function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
   };
 
   const handleAnswer = (opt: string) => {
+    if (mpSession && sendMpAction) {
+      if (mpPicked) return;
+      stopAudio();
+      const ok = opt === item.answer;
+      playSfx(ok ? 'correct' : 'wrong', 0.85);
+      const allDone = answeredCount + 1 >= mpSession.players.length;
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        answer: opt,
+        scoreDelta: ok ? 100 : 0,
+        advanceStage: allDone && !isLast,
+        finish: allDone && isLast,
+      });
+      return;
+    }
+
     if (picked !== null) return;
     stopAudio();
     setPicked(opt);
@@ -882,21 +1394,42 @@ function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
 
     setTimeout(() => {
       if (idx + 1 >= deck.length) {
-        onFinish(next, `Telinga tajam! Skor Tebak Suara Asli (${deck.length} stage): ${next}/${deck.length * 100}.`, next >= deck.length * 60);
+        onFinish(
+          next,
+          `Telinga tajam! Skor Tebak Suara Asli (${deck.length} stage): ${next}/${deck.length * 100}.`,
+          next >= deck.length * 60
+        );
       } else {
-        setIdx((i) => i + 1);
+        setLocalIdx((i) => i + 1);
         setPicked(null);
       }
     }, 950);
   };
 
+  const activePicked = mpSession ? mpPicked ?? null : picked;
+
   return (
     <div className="space-y-4 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
         <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">
-          Stage {idx + 1}/{deck.length} · {item.category}
+          Stage {idx + 1}/{deck.length} · {item.category}{' '}
+          {mpSession ? `· ${answeredCount}/${mpSession.players.length} menjawab` : ''}
         </span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor {score}</span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="rounded-full bg-[#F4C66A] text-[#24231F] px-3.5 py-1"
+          >
+            Suara Berikutnya →
+          </button>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor {score}</span>
+        )}
       </div>
 
       <div className="rounded-3xl bg-[#264A3D] bg-batik-forest text-[#FFFDF9] p-7 space-y-4">
@@ -916,13 +1449,14 @@ function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
       <div className="grid grid-cols-2 gap-3">
         {item.options.map((opt) => {
           let cls = 'temu-btn-secondary';
-          if (picked !== null) {
+          if (activePicked !== null) {
             if (opt === item.answer) cls = 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]';
-            else if (opt === picked) cls = 'bg-[#FCEEEF] text-[#C96B45] border-[#C96B45]';
+            else if (opt === activePicked) cls = 'bg-[#FCEEEF] text-[#C96B45] border-[#C96B45]';
           }
           return (
             <button
               key={opt}
+              disabled={activePicked !== null}
               onClick={() => handleAnswer(opt)}
               className={`rounded-2xl border py-3.5 px-3 text-xs sm:text-sm font-bold transition ${cls}`}
             >
@@ -935,35 +1469,83 @@ function TebakSuaraGame({ onFinish, sessionLength = 'medium' }: GameComponentPro
   );
 }
 
-// 14. SI PALING... (14 julukan Gen Z acak + multi-stage)
-function SiPalingGame({ onFinish, mpSession, currentUserName, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [deck] = useState(() => pickFreshDeck('si-paling', SI_PALING_POOL, count));
-  const [idx, setIdx] = useState(0);
+// 14. SI PALING... — Synchronized Real-Player Group Voting (Zero Dummy NPCs!)
+function SiPalingGame({ onFinish, mpSession, sendMpAction, currentUserId, currentUserName, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [deck] = useState(() => pickFreshDeck('si-paling', SI_PALING_POOL, count, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
   const [tally, setTally] = useState<Record<string, number>>({});
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const candidates = mpSession
     ? mpSession.players.map((p) => p.displayName)
-    : [currentUserName, 'Nadia (Jogja)', 'Bagas (Bandung)', 'Daffa (Makassar)'];
+    : [currentUserName, 'Teman 1', 'Teman 2', 'Teman 3'];
+
+  const myVote = mpSession ? shared.votes[currentUserId] : undefined;
+  const voteCount = mpSession ? Object.keys(shared.votes).length : 0;
 
   const vote = (name: string) => {
+    playSfx('pop', 0.8);
+    if (mpSession && sendMpAction) {
+      if (myVote) return;
+      const allVoted = voteCount + 1 >= mpSession.players.length;
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        vote: name,
+        scoreDelta: 40,
+        advanceStage: allVoted && !isLast,
+        finish: allVoted && isLast,
+      });
+      return;
+    }
     const next = { ...tally, [name]: (tally[name] ?? 0) + 1 };
     setTally(next);
-    playSfx('pop', 0.8);
     if (idx + 1 >= deck.length) {
       const top = Object.entries(next).sort((a, b) => b[1] - a[1])[0];
-      onFinish(deck.length * 40, `Pemenang gelar terbanyak (${deck.length} babak): ${top?.[0] ?? currentUserName} (${top?.[1] ?? 1} gelar)!`, true);
-    } else setIdx((i) => i + 1);
+      onFinish(
+        deck.length * 40,
+        `Pemenang gelar terbanyak (${deck.length} babak): ${top?.[0] ?? currentUserName} (${top?.[1] ?? 1} gelar)!`,
+        true
+      );
+    } else setLocalIdx((i) => i + 1);
   };
 
   return (
     <div className="space-y-4 text-center">
-      <div className="text-xs font-extrabold text-[#6A6357]">Stage {idx + 1}/{deck.length}</div>
+      <div className="flex justify-between text-xs font-extrabold text-[#6A6357]">
+        <span>
+          Stage {idx + 1}/{deck.length} {mpSession ? `· ${voteCount}/${mpSession.players.length} vote` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId && (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="text-[#C96B45] underline"
+          >
+            Lanjut →
+          </button>
+        )}
+      </div>
       <div className="rounded-3xl bg-[#FDF4DC] border-2 border-[#F2DC9B] p-6 text-xl font-extrabold text-[#24231F]">
         {deck[idx]}
       </div>
       <div className="grid grid-cols-2 gap-3">
         {candidates.map((c) => (
-          <button key={c} onClick={() => vote(c)} className="temu-card temu-card-interactive p-4 font-bold text-sm">
+          <button
+            key={c}
+            disabled={Boolean(myVote)}
+            onClick={() => vote(c)}
+            className={`temu-card temu-card-interactive p-4 font-bold text-sm ${
+              myVote === c ? 'ring-2 ring-[#C96B45]' : ''
+            }`}
+          >
             Vote {c}
           </button>
         ))}
@@ -972,36 +1554,62 @@ function SiPalingGame({ onFinish, mpSession, currentUserName, sessionLength = 'm
   );
 }
 
-// 15. MISI RAHASIA (12 misi acak + multi-misi sesuai panjang sesi)
-function MisiRahasiaGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 1, medium: 3, long: 5 });
-  const [deck] = useState(() => pickFreshDeck('misi-rahasia', MISSIONS_POOL, count));
-  const [idx, setIdx] = useState(0);
+// 15. MISI RAHASIA — Unique Secret Mission Per Player in MP + Synchronized Rounds
+function MisiRahasiaGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 1, medium: 3, long: 5 });
+  const [deck] = useState(() => pickFreshDeck('misi-rahasia', MISSIONS_POOL, MISSIONS_POOL.length, mpSeed));
+  const [localIdx, setLocalIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [open, setOpen] = useState(false);
 
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, count - 1) : localIdx;
+  const playerIdx = mpSession ? Math.max(0, mpSession.players.findIndex((p) => p.userId === currentUserId)) : 0;
+  const playerCount = mpSession ? Math.max(1, mpSession.players.length) : 1;
+  const myMission = deck[(idx * playerCount + playerIdx) % deck.length];
+  const myResolved = Boolean(mpSession && shared.answers[currentUserId]);
+
   const resolveMission = (success: boolean) => {
-    const nextScore = score + (success ? 200 : 50);
-    setScore(nextScore);
     playSfx(success ? 'correct' : 'drop', 0.85);
     setOpen(false);
-    if (idx + 1 >= deck.length) {
-      onFinish(nextScore, `${deck.length} misi rahasia selesai dijalankan! Skor agen: ${nextScore}.`, nextScore >= deck.length * 120);
+    if (mpSession && sendMpAction) {
+      if (myResolved) return;
+      const doneCount = Object.keys(shared.answers).length + 1;
+      const allDone = doneCount >= mpSession.players.length;
+      const isLast = idx + 1 >= count;
+      void sendMpAction('sync-state', {
+        answer: success ? 'ok' : 'caught',
+        scoreDelta: success ? 200 : 50,
+        advanceStage: allDone && !isLast,
+        finish: allDone && isLast,
+      });
+      return;
+    }
+    const nextScore = score + (success ? 200 : 50);
+    setScore(nextScore);
+    if (idx + 1 >= count) {
+      onFinish(nextScore, `${count} misi rahasia selesai dijalankan! Skor agen: ${nextScore}.`, nextScore >= count * 120);
     } else {
-      setIdx((i) => i + 1);
+      setLocalIdx((i) => i + 1);
     }
   };
 
   return (
     <div className="space-y-5 text-center">
       <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Misi {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Misi {idx + 1}/{count}
+        </span>
+        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
+          {mpSession ? `${Object.keys(shared.answers).length}/${mpSession.players.length} selesai` : `Skor: ${score}`}
+        </span>
       </div>
       <div className="rounded-3xl bg-[#264A3D] text-[#FFFDF9] p-7 space-y-4">
         <span className="text-xs font-bold uppercase text-[#F4C66A]">Amplop Agen Rahasia #{idx + 1}</span>
         <p className="text-lg font-extrabold">
-          {open ? deck[idx] : 'Klik tombol di bawah untuk mengintip Misi Rahasiamu secara privat'}
+          {open ? myMission : 'Klik tombol di bawah untuk mengintip Misi Rahasiamu secara privat'}
         </p>
         <button
           onClick={() => {
@@ -1015,10 +1623,18 @@ function MisiRahasiaGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
         </button>
       </div>
       <div className="flex justify-center gap-3">
-        <button onClick={() => resolveMission(true)} className="temu-btn-primary rounded-full px-6 py-3 text-xs font-bold inline-flex items-center gap-1.5">
+        <button
+          disabled={myResolved}
+          onClick={() => resolveMission(true)}
+          className="temu-btn-primary rounded-full px-6 py-3 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+        >
           <Check className="h-4 w-4" /> Misi Sukses (+200)
         </button>
-        <button onClick={() => resolveMission(false)} className="temu-btn-secondary rounded-full px-5 py-3 text-xs font-bold inline-flex items-center gap-1.5">
+        <button
+          disabled={myResolved}
+          onClick={() => resolveMission(false)}
+          className="temu-btn-secondary rounded-full px-5 py-3 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+        >
           <X className="h-4 w-4" /> Ketahuan (+50)
         </button>
       </div>
@@ -1026,18 +1642,26 @@ function MisiRahasiaGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
   );
 }
 
-// 16. ANGKRINGAN DEEP TALK (Shoe-shuffled per mood)
-function AngkringanDeepTalkGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const targetCards = getStageCount(sessionLength, { short: 4, medium: 7, long: 12 });
-  const [mood, setMood] = useState<'Hangat' | 'Nostalgia' | 'Refleksi'>('Hangat');
+// 16. ANGKRINGAN DEEP TALK — Synchronized Active Mood & Card Across Room
+function AngkringanDeepTalkGame({ onFinish, mpSession, sendMpAction, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const targetCards = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
+  const [localMood, setLocalMood] = useState<'Hangat' | 'Nostalgia' | 'Refleksi'>('Hangat');
   const [decks] = useState(() => ({
-    Hangat: pickFreshDeck('deeptalk-hangat', DEEP_TALK_POOL.Hangat, Math.min(targetCards, DEEP_TALK_POOL.Hangat.length)),
-    Nostalgia: pickFreshDeck('deeptalk-nostalgia', DEEP_TALK_POOL.Nostalgia, Math.min(targetCards, DEEP_TALK_POOL.Nostalgia.length)),
-    Refleksi: pickFreshDeck('deeptalk-refleksi', DEEP_TALK_POOL.Refleksi, Math.min(targetCards, DEEP_TALK_POOL.Refleksi.length)),
+    Hangat: pickFreshDeck('deeptalk-hangat', DEEP_TALK_POOL.Hangat, Math.min(targetCards, DEEP_TALK_POOL.Hangat.length), mpSeed),
+    Nostalgia: pickFreshDeck('deeptalk-nostalgia', DEEP_TALK_POOL.Nostalgia, Math.min(targetCards, DEEP_TALK_POOL.Nostalgia.length), mpSeed),
+    Refleksi: pickFreshDeck('deeptalk-refleksi', DEEP_TALK_POOL.Refleksi, Math.min(targetCards, DEEP_TALK_POOL.Refleksi.length), mpSeed),
   }));
-  const [idx, setIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useState(0);
   const [drawnCount, setDrawnCount] = useState(1);
   const [saved, setSaved] = useState<string[]>([]);
+
+  const shared = getSharedMpState(mpSession);
+  const mood = mpSession
+    ? ((shared.data.mood as 'Hangat' | 'Nostalgia' | 'Refleksi' | undefined) ?? 'Hangat')
+    : localMood;
+  const idx = mpSession ? shared.stageIdx : localIdx;
   const cards = decks[mood];
   const current = cards[idx % cards.length];
 
@@ -1049,8 +1673,12 @@ function AngkringanDeepTalkGame({ onFinish, sessionLength = 'medium' }: GameComp
             key={m}
             onClick={() => {
               playSfx('switch', 0.6);
-              setMood(m);
-              setIdx(0);
+              if (mpSession && sendMpAction) {
+                void sendMpAction('sync-state', { patch: { mood: m }, setStageIdx: 0 });
+              } else {
+                setLocalMood(m);
+                setLocalIdx(0);
+              }
             }}
             className={`px-4 py-1.5 rounded-full text-xs font-bold border ${
               mood === m ? 'bg-[#C96B45] text-[#FFFDF9] border-[#C96B45]' : 'bg-white border-[#24231F]/15'
@@ -1063,7 +1691,7 @@ function AngkringanDeepTalkGame({ onFinish, sessionLength = 'medium' }: GameComp
 
       <div className="rounded-[2rem] bg-[#264A3D] bg-batik-forest text-[#FFFDF9] p-8 min-h-[190px] flex flex-col justify-center">
         <span className="text-[11px] font-bold uppercase tracking-widest text-[#F4C66A]">
-          Kartu {drawnCount}/{targetCards} · {mood}
+          Kartu {mpSession ? idx + 1 : drawnCount}/{targetCards} · {mood}
         </span>
         <p className="mt-3 text-xl font-extrabold leading-relaxed">“{current}”</p>
       </div>
@@ -1081,15 +1709,22 @@ function AngkringanDeepTalkGame({ onFinish, sessionLength = 'medium' }: GameComp
         <button
           onClick={() => {
             playSfx('open', 0.7);
-            setIdx((i) => i + 1);
-            setDrawnCount((c) => c + 1);
+            if (mpSession && sendMpAction) {
+              void sendMpAction('sync-state', { advanceStage: true, scoreDelta: 20 });
+            } else {
+              setLocalIdx((i) => i + 1);
+              setDrawnCount((c) => c + 1);
+            }
           }}
           className="temu-btn-primary rounded-full px-5 py-2 text-xs font-bold"
         >
           Kartu Berikutnya →
         </button>
         <button
-          onClick={() => onFinish(100 + drawnCount * 20, `Sesi Angkringan Deep Talk selesai (${drawnCount} kartu dibahas, ${saved.length} disimpan).`, true)}
+          onClick={() => {
+            if (mpSession && sendMpAction) void sendMpAction('sync-state', { finish: true });
+            else onFinish(100 + drawnCount * 20, `Sesi Angkringan Deep Talk selesai (${drawnCount} kartu dibahas, ${saved.length} disimpan).`, true);
+          }}
           className="temu-btn-forest rounded-full px-4 py-2 text-xs font-bold"
         >
           Tutup Sesi
@@ -1099,14 +1734,19 @@ function AngkringanDeepTalkGame({ onFinish, sessionLength = 'medium' }: GameComp
   );
 }
 
-// 17. KARAOKE ROOM (5 lagu daerah Nusantara shoe-shuffled + track lokal)
-function KaraokeRoomGame({ onFinish }: GameComponentProps) {
-  const [tracks] = useState(() => pickFreshDeck('karaoke-room', KARAOKE_POOL, KARAOKE_POOL.length));
-  const [trackIdx, setTrackIdx] = useState(0);
+// 17. KARAOKE ROOM — Synchronized Active Track, Lyrics Line & Group Claps
+function KaraokeRoomGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession);
+  const [tracks] = useState(() => pickFreshDeck('karaoke-room', KARAOKE_POOL, KARAOKE_POOL.length, mpSeed));
+  const [localTrackIdx, setLocalTrackIdx] = useState(0);
   const [lineIdx, setLineIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [claps, setClaps] = useState(0);
+  const [localClaps, setLocalClaps] = useState(0);
   const [customUrl, setCustomUrl] = useState<string | null>(null);
+
+  const shared = getSharedMpState(mpSession);
+  const trackIdx = mpSession ? Number(shared.data.trackIdx ?? 0) % tracks.length : localTrackIdx;
+  const claps = mpSession ? Number(shared.data.claps ?? 0) : localClaps;
   const track = tracks[trackIdx];
 
   useEffect(() => {
@@ -1126,8 +1766,9 @@ function KaraokeRoomGame({ onFinish }: GameComponentProps) {
             key={t.title}
             onClick={() => {
               playSfx('click', 0.6);
-              setTrackIdx(i);
               setLineIdx(0);
+              if (mpSession && sendMpAction) void sendMpAction('sync-state', { patch: { trackIdx: i } });
+              else setLocalTrackIdx(i);
             }}
             className={`px-3 py-1 rounded-full text-xs font-bold border ${
               trackIdx === i ? 'bg-[#FDF4DC] border-[#D9962B]' : 'bg-white border-[#24231F]/15'
@@ -1158,8 +1799,12 @@ function KaraokeRoomGame({ onFinish }: GameComponentProps) {
         </button>
         <button
           onClick={() => {
-            setClaps((c) => c + 1);
             playSfx('glass', 0.7);
+            if (mpSession && sendMpAction) {
+              void sendMpAction('sync-state', { patch: { claps: claps + 1 }, scoreDelta: 15 });
+            } else {
+              setLocalClaps((c) => c + 1);
+            }
           }}
           className="temu-btn-secondary rounded-full px-4 py-2.5 text-xs font-bold"
         >
@@ -1178,7 +1823,10 @@ function KaraokeRoomGame({ onFinish }: GameComponentProps) {
           />
         </label>
         <button
-          onClick={() => onFinish(120 + claps * 15, `Penampilan karaoke sukses! Dapat ${claps} tepuk tangan.`, true)}
+          onClick={() => {
+            if (mpSession && sendMpAction) void sendMpAction('sync-state', { finish: true });
+            else onFinish(120 + claps * 15, `Penampilan karaoke sukses! Dapat ${claps} tepuk tangan.`, true);
+          }}
           className="temu-btn-forest rounded-full px-4 py-2.5 text-xs font-bold"
         >
           Selesai Nyanyi
@@ -1189,38 +1837,78 @@ function KaraokeRoomGame({ onFinish }: GameComponentProps) {
   );
 }
 
-// 18. TEBAK DAERAH (12 kota dari Sabang-Merauke acak + pilihan diacak)
-function TebakDaerahGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const count = getStageCount(sessionLength, { short: 4, medium: 7, long: 11 });
+// 18. TEBAK DAERAH — Synchronized Clues, Options & Group Scoring
+function TebakDaerahGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 11 });
   const [deck] = useState(() =>
-    pickFreshDeck('tebak-daerah', DAERAH_POOL, count).map((d) => ({
+    pickFreshDeck('tebak-daerah', DAERAH_POOL, count, mpSeed).map((d, i) => ({
       ...d,
-      options: shuffleArray(d.options),
+      options: shuffleArray(d.options, mpSeed !== undefined ? mpSeed + i * 37 : undefined),
     }))
   );
-  const [idx, setIdx] = useState(0);
-  const [tier, setTier] = useState(1);
+  const [localIdx, setLocalIdx] = useState(0);
+  const [localTier, setLocalTier] = useState(1);
   const [score, setScore] = useState(0);
+
+  const shared = getSharedMpState(mpSession);
+  const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
+  const tier = mpSession ? Math.max(1, Number(shared.data.tier ?? 1)) : localTier;
   const item = deck[idx];
+  const myAnswer = mpSession ? (shared.answers[currentUserId] as string | undefined) : undefined;
+  const answeredCount = mpSession ? Object.keys(shared.answers).length : 0;
 
   const pick = (opt: string) => {
     const ok = opt === item.answer;
     const pts = ok ? (tier === 1 ? 150 : tier === 2 ? 100 : 60) : 0;
+    playTone(ok ? 720 : 210, 0.14);
+
+    if (mpSession && sendMpAction) {
+      if (myAnswer) return;
+      const allDone = answeredCount + 1 >= mpSession.players.length;
+      const isLast = idx + 1 >= deck.length;
+      void sendMpAction('sync-state', {
+        answer: opt,
+        scoreDelta: pts,
+        advanceStage: allDone && !isLast,
+        resetData: allDone ? { tier: 1 } : undefined,
+        finish: allDone && isLast,
+      });
+      return;
+    }
+
     const next = score + pts;
     setScore(next);
-    playTone(ok ? 720 : 210, 0.14);
     if (idx + 1 >= deck.length) onFinish(next, `Keliling ${deck.length} kota Nusantara selesai! Skor: ${next}.`, next >= deck.length * 75);
     else {
-      setIdx((i) => i + 1);
-      setTier(1);
+      setLocalIdx((i) => i + 1);
+      setLocalTier(1);
     }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
-        <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">
+          Stage {idx + 1}/{deck.length} {mpSession ? `· ${answeredCount}/${mpSession.players.length} menjawab` : ''}
+        </span>
+        {mpSession && mpSession.hostId === currentUserId ? (
+          <button
+            onClick={() =>
+              void sendMpAction?.('sync-state', {
+                advanceStage: idx + 1 < deck.length,
+                resetData: { tier: 1 },
+                finish: idx + 1 >= deck.length,
+              })
+            }
+            className="rounded-full bg-[#F4C66A] text-[#24231F] px-3.5 py-1"
+          >
+            Kota Berikutnya →
+          </button>
+        ) : (
+          <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">Skor: {score}</span>
+        )}
       </div>
       <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/12 p-5 space-y-2">
         {item.clues.slice(0, tier).map((c, i) => (
@@ -1229,14 +1917,27 @@ function TebakDaerahGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
           </div>
         ))}
         {tier < 3 && (
-          <button onClick={() => setTier((t) => t + 1)} className="text-xs font-bold text-[#C96B45] underline">
+          <button
+            onClick={() => {
+              if (mpSession && sendMpAction) void sendMpAction('sync-state', { patch: { tier: tier + 1 } });
+              else setLocalTier((t) => t + 1);
+            }}
+            className="text-xs font-bold text-[#C96B45] underline"
+          >
             + Buka Clue #{tier + 1} (Poin jadi {tier === 1 ? 100 : 60})
           </button>
         )}
       </div>
       <div className="grid grid-cols-2 gap-2.5">
         {item.options.map((o) => (
-          <button key={o} onClick={() => pick(o)} className="temu-btn-secondary rounded-2xl py-3 text-sm font-bold">
+          <button
+            key={o}
+            disabled={Boolean(myAnswer)}
+            onClick={() => pick(o)}
+            className={`rounded-2xl py-3 text-sm font-bold transition ${
+              myAnswer === o ? 'bg-[#264A3D] text-[#FFFDF9]' : 'temu-btn-secondary disabled:opacity-60'
+            }`}
+          >
             {o}
           </button>
         ))}
@@ -1245,16 +1946,29 @@ function TebakDaerahGame({ onFinish, sessionLength = 'medium' }: GameComponentPr
   );
 }
 
-// 19. VIRTUAL NONGKRONG (Menu lengkap + suara ambient real + mini poll shoe-shuffled!)
-function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
-  const [tableItems, setTableItems] = useState<string[]>(['☕ Wedang Jahe']);
-  const [pollDeck] = useState(() => pickFreshDeck('nongkrong-poll', NONGKRONG_POLLS, NONGKRONG_POLLS.length));
-  const [pollIdx, setPollIdx] = useState(0);
-  const [pollVotes, setPollVotes] = useState({ a: 3, b: 2 });
+// 19. VIRTUAL NONGKRONG — Synchronized Shared Table & Live Group Poll
+function VirtualNongkrongGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession);
+  const [localTableItems, setLocalTableItems] = useState<string[]>(['☕ Wedang Jahe']);
+  const [pollDeck] = useState(() => pickFreshDeck('nongkrong-poll', NONGKRONG_POLLS, NONGKRONG_POLLS.length, mpSeed));
+  const [localPollIdx, setLocalPollIdx] = useState(0);
+  const [localPollVotes, setLocalPollVotes] = useState({ a: 0, b: 0 });
   const ambientRef = useRef<HTMLAudioElement | null>(null);
   const [activeAmbient, setActiveAmbient] = useState<string | null>(null);
   const menu = ['☕ Wedang Jahe', '🧋 Es Kopi Susu', '🍢 Sate Usus', '🍌 Pisang Bakar', '🍜 Indomie Telor', '🥟 Mendoan'];
+
+  const shared = getSharedMpState(mpSession);
+  const tableItems = mpSession
+    ? ['☕ Wedang Jahe', ...shared.entries.map((e) => e.text)].slice(-10)
+    : localTableItems;
+  const pollIdx = mpSession ? shared.stageIdx : localPollIdx;
   const poll = pollDeck[pollIdx % pollDeck.length];
+  const pollVotes = mpSession
+    ? {
+        a: Object.values(shared.votes).filter((v) => v === 'a').length,
+        b: Object.values(shared.votes).filter((v) => v === 'b').length,
+      }
+    : localPollVotes;
 
   useEffect(() => {
     return () => {
@@ -1298,8 +2012,12 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
             <button
               key={m}
               onClick={() => {
-                setTableItems((prev) => [...prev.slice(-7), m]);
                 playSfx('pop', 0.7);
+                if (mpSession && sendMpAction) {
+                  void sendMpAction('sync-state', { appendEntry: { text: m }, scoreDelta: 15 });
+                } else {
+                  setLocalTableItems((prev) => [...prev.slice(-7), m]);
+                }
               }}
               className="rounded-full bg-[#FFFDF9]/15 hover:bg-[#F4C66A] hover:text-[#24231F] px-3 py-1 text-[11px] font-bold transition"
             >
@@ -1323,9 +2041,7 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
                 key={amb.k}
                 onClick={() => toggleAmbient(amb.k, amb.src)}
                 className={`rounded-full px-3.5 py-1.5 text-xs font-bold border transition ${
-                  activeAmbient === amb.k
-                    ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]'
-                    : 'temu-btn-secondary'
+                  activeAmbient === amb.k ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]' : 'temu-btn-secondary'
                 }`}
               >
                 {activeAmbient === amb.k ? `■ ${amb.label}` : amb.label}
@@ -1339,8 +2055,12 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
             <button
               onClick={() => {
                 playSfx('switch', 0.6);
-                setPollIdx((p) => (p + 1) % NONGKRONG_POLLS.length);
-                setPollVotes({ a: 2, b: 2 });
+                if (mpSession && sendMpAction) {
+                  void sendMpAction('sync-state', { advanceStage: true });
+                } else {
+                  setLocalPollIdx((p) => (p + 1) % NONGKRONG_POLLS.length);
+                  setLocalPollVotes({ a: 0, b: 0 });
+                }
               }}
               className="text-[#C96B45] inline-flex items-center gap-1 text-[11px]"
             >
@@ -1351,7 +2071,8 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
             <button
               onClick={() => {
                 playSfx('pop', 0.7);
-                setPollVotes((p) => ({ ...p, a: p.a + 1 }));
+                if (mpSession && sendMpAction) void sendMpAction('sync-state', { vote: 'a' });
+                else setLocalPollVotes((p) => ({ ...p, a: p.a + 1 }));
               }}
               className="flex-1 rounded-full bg-[#FDF4DC] border border-[#F2DC9B] py-1.5 text-xs font-bold"
             >
@@ -1360,7 +2081,8 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
             <button
               onClick={() => {
                 playSfx('pop2', 0.7);
-                setPollVotes((p) => ({ ...p, b: p.b + 1 }));
+                if (mpSession && sendMpAction) void sendMpAction('sync-state', { vote: 'b' });
+                else setLocalPollVotes((p) => ({ ...p, b: p.b + 1 }));
               }}
               className="flex-1 rounded-full bg-[#FCEEEF] border border-[#F1C5CE] py-1.5 text-xs font-bold"
             >
@@ -1371,7 +2093,10 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
       </div>
 
       <button
-        onClick={() => onFinish(100 + tableItems.length * 15, `Nongkrong santai selesai dengan ${tableItems.length} suguhan di meja!`, true)}
+        onClick={() => {
+          if (mpSession && sendMpAction) void sendMpAction('sync-state', { finish: true });
+          else onFinish(100 + tableItems.length * 15, `Nongkrong santai selesai dengan ${tableItems.length} suguhan di meja!`, true);
+        }}
         className="w-full temu-btn-forest rounded-full py-2.5 text-xs font-bold"
       >
         Beres Nongkrong &amp; Simpan Kenangan
@@ -1380,29 +2105,48 @@ function VirtualNongkrongGame({ onFinish }: GameComponentProps) {
   );
 }
 
-// 20. BIKIN CERITA BARENG (Shoe-shuffled skenario agar tidak mengulang cerita yang sama!)
-function BikinCeritaBarengGame({ onFinish }: GameComponentProps) {
-  const [initialScenario] = useState(() => pickFreshDeck('bikin-cerita-bareng', STORY_SCENARIOS, 1)[0]);
-  const [scenarioIdx, setScenarioIdx] = useState(() =>
-    Math.max(0, STORY_SCENARIOS.findIndex((s) => s.title === initialScenario.title))
-  );
+// 20. BIKIN CERITA BARENG — Synchronized Interactive Story Branching Across Room
+function BikinCeritaBarengGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession);
+  const [initialScenario] = useState(() => pickFreshDeck('bikin-cerita-bareng', STORY_SCENARIOS, 1, mpSeed)[0]);
+  const defaultIdx = Math.max(0, STORY_SCENARIOS.findIndex((s) => s.title === initialScenario.title));
+  const [localScenarioIdx, setLocalScenarioIdx] = useState(defaultIdx);
+  const [localNodeIdx, setLocalNodeIdx] = useState(0);
+  const [localLog, setLocalLog] = useState<string[]>([STORY_SCENARIOS[defaultIdx].nodes[0].text]);
+
+  const shared = getSharedMpState(mpSession);
+  const scenarioIdx = mpSession ? Number(shared.data.scenarioIdx ?? defaultIdx) % STORY_SCENARIOS.length : localScenarioIdx;
   const scenario = STORY_SCENARIOS[scenarioIdx];
-  const [nodeIdx, setNodeIdx] = useState(0);
-  const [log, setLog] = useState<string[]>([scenario.nodes[0].text]);
-  const node = scenario.nodes[nodeIdx];
+  const nodeIdx = mpSession ? Number(shared.data.nodeIdx ?? 0) : localNodeIdx;
+  const node = scenario.nodes[nodeIdx] ?? scenario.nodes[0];
+  const log = mpSession
+    ? [scenario.nodes[0].text, ...shared.entries.map((e) => e.text)]
+    : localLog;
 
   const switchScenario = (nextIdx: number) => {
     playSfx('switch', 0.7);
-    setScenarioIdx(nextIdx);
-    setNodeIdx(0);
-    setLog([STORY_SCENARIOS[nextIdx].nodes[0].text]);
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', { patch: { scenarioIdx: nextIdx, nodeIdx: 0 }, clearEntries: true });
+    } else {
+      setLocalScenarioIdx(nextIdx);
+      setLocalNodeIdx(0);
+      setLocalLog([STORY_SCENARIOS[nextIdx].nodes[0].text]);
+    }
   };
 
   const pick = (choice: { label: string; next: number }) => {
     const nextNode = scenario.nodes[choice.next];
-    setNodeIdx(choice.next);
-    setLog((prev) => [...prev, `Pilihan Room: ${choice.label}`, nextNode.text]);
     playSfx('pop', 0.8);
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', {
+        patch: { scenarioIdx, nodeIdx: choice.next },
+        appendEntry: { text: `Pilihan Room: ${choice.label} → ${nextNode.text}` },
+        scoreDelta: 60,
+      });
+      return;
+    }
+    setLocalNodeIdx(choice.next);
+    setLocalLog((prev) => [...prev, `Pilihan Room: ${choice.label}`, nextNode.text]);
   };
 
   return (
@@ -1442,7 +2186,10 @@ function BikinCeritaBarengGame({ onFinish }: GameComponentProps) {
         </div>
       ) : (
         <button
-          onClick={() => onFinish(220, `Kisah "${scenario.title}" selesai ditulis bersama!`, true)}
+          onClick={() => {
+            if (mpSession && sendMpAction) void sendMpAction('sync-state', { finish: true });
+            else onFinish(220, `Kisah "${scenario.title}" selesai ditulis bersama!`, true);
+          }}
           className="w-full temu-btn-primary rounded-full py-3 text-sm font-bold"
         >
           Simpan Naskah &amp; Lihat Hasil

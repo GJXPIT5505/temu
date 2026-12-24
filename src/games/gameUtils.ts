@@ -1,9 +1,10 @@
-import type { SessionLength } from '../../shared/types';
+import type { AuthoritativeGameSession, SessionLength } from '../../shared/types';
 
 // ============================================================================
-// Persistent Shoe/Bag Shuffler (like a casino card shoe / Tetris 7-bag)
-// Guarantees ZERO repeated items across consecutive replays, exits, or reloads
-// until EVERY SINGLE item in the pool has been played!
+// Persistent Shoe/Bag Shuffler (Solo) + Deterministic Seeded Shuffle (Multiplayer)
+// - Solo: Guarantees ZERO repeated items across consecutive replays until pool exhausted.
+// - Multiplayer: Uses shared server seed so EVERY player in a room gets the
+//   EXACT SAME questions, option order, cards, and board!
 // ============================================================================
 
 const SHOE_STORAGE_KEY = 'temu_game_shoe_v2';
@@ -12,6 +13,15 @@ interface ShoeState {
   remaining: number[];
   lastBatch: number[];
   poolSize: number;
+}
+
+export interface SharedMpState {
+  stageIdx: number;
+  turnIdx: number;
+  answers: Record<string, unknown>;
+  votes: Record<string, string>;
+  entries: { id: string; userId: string; displayName: string; text: string; tag?: string }[];
+  data: Record<string, unknown>;
 }
 
 const memoryShoes = new Map<string, ShoeState>();
@@ -64,25 +74,68 @@ function getShoe(gameKey: string, poolSize: number): ShoeState {
   };
 }
 
-export function shuffleArray<T>(items: readonly T[]): T[] {
+// Fast deterministic PRNG (Mulberry32) for shared room multiplayer shuffles
+function mulberry32(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function shuffleArray<T>(items: readonly T[], seed?: number): T[] {
   const arr = [...items];
+  const rand = typeof seed === 'number' ? mulberry32(seed) : Math.random;
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rand() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
 }
 
+export function getMpSeed(mpSession?: AuthoritativeGameSession | null): number | undefined {
+  const s = mpSession?.state?.seed;
+  return typeof s === 'number' ? s : undefined;
+}
+
+export function getSharedMpState(mpSession?: AuthoritativeGameSession | null): SharedMpState {
+  const raw = (mpSession?.state?.shared ?? {}) as Partial<SharedMpState>;
+  return {
+    stageIdx: typeof raw.stageIdx === 'number' ? raw.stageIdx : 0,
+    turnIdx: typeof raw.turnIdx === 'number' ? raw.turnIdx : 0,
+    answers: raw.answers ?? {},
+    votes: raw.votes ?? {},
+    entries: Array.isArray(raw.entries) ? raw.entries : [],
+    data: raw.data ?? {},
+  };
+}
+
 /**
- * Deals `count` randomized items from a persistent shuffled shoe for `gameKey`.
- * - Never repeats any item until the entire pool is exhausted.
- * - When the shoe refills, items from `lastBatch` are pushed to the back so the
- *   first questions of the new game are ALWAYS different from the previous game!
+ * Deals `count` randomized items:
+ * - When `mpSeed` is provided (multiplayer room), deterministically shuffles with
+ *   `mpSeed` so ALL players in the room receive the exact same deck in the exact same order.
+ * - Otherwise (solo), uses the persistent zero-repeat shoe.
  */
-export function pickFreshDeck<T>(gameKey: string, pool: readonly T[], count: number): T[] {
+export function pickFreshDeck<T>(gameKey: string, pool: readonly T[], count: number, mpSeed?: number): T[] {
   const n = pool.length;
   if (n === 0) return [];
   const target = Math.min(count, n);
+
+  if (typeof mpSeed === 'number') {
+    const combinedSeed = (mpSeed ^ hashString(gameKey)) >>> 0;
+    return shuffleArray(pool, combinedSeed).slice(0, target);
+  }
 
   const shoe = getShoe(gameKey, n);
   let remaining = [...shoe.remaining];
@@ -90,7 +143,6 @@ export function pickFreshDeck<T>(gameKey: string, pool: readonly T[], count: num
 
   while (chosen.length < target) {
     if (remaining.length === 0) {
-      // Refill shoe: put anything NOT in chosen & NOT in lastBatch at the front!
       const all = Array.from({ length: n }, (_, i) => i);
       const excludeFront = new Set([...chosen, ...shoe.lastBatch]);
       const freshFirst = shuffleArray(all.filter((i) => !excludeFront.has(i)));
@@ -113,12 +165,16 @@ export function pickFreshDeck<T>(gameKey: string, pool: readonly T[], count: num
   return chosen.map((idx) => pool[idx]);
 }
 
-export function shuffleQuizOptions(options: readonly string[], correctIndex: number): {
+export function shuffleQuizOptions(
+  options: readonly string[],
+  correctIndex: number,
+  seed?: number
+): {
   options: string[];
   answerIndex: number;
 } {
   const tagged = options.map((text, idx) => ({ text, isCorrect: idx === correctIndex }));
-  const shuffled = shuffleArray(tagged);
+  const shuffled = shuffleArray(tagged, seed);
   return {
     options: shuffled.map((x) => x.text),
     answerIndex: shuffled.findIndex((x) => x.isCorrect),

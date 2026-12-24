@@ -1,14 +1,20 @@
 import { io } from 'socket.io-client';
 import type {
   BannedAccount,
+  DirectMessage,
   FlaggedAccountSummary,
+  FriendRequestItem,
+  GameId,
   LiveKitTokenResponse,
   LivePresenceStats,
+  OnlineUserSummary,
   ReportStatus,
   RoomCapacity,
   RoomCategory,
+  RoomOrGameInvite,
   InterestTag,
   SafetyReport,
+  UserProfile,
   VoiceRoom,
 } from '../../shared/types';
 
@@ -241,6 +247,103 @@ export async function requestLiveKitTokenApi(payload: {
   listenOnly: boolean;
 }): Promise<LiveKitTokenResponse> {
   return apiFetch<LiveKitTokenResponse>('/api/livekit/token', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function upsertUserApi(user: UserProfile): Promise<void> {
+  await apiFetch('/api/users/upsert', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      city: user.city,
+      bio: user.bio,
+      avatarSeed: user.avatarSeed,
+      avatarColor: user.avatarColor,
+      interests: user.interests,
+      visibility: user.visibility,
+    }),
+  });
+}
+
+export async function fetchUsersApi(filters?: {
+  q?: string;
+  city?: string;
+  interest?: string;
+  onlineOnly?: boolean;
+}): Promise<OnlineUserSummary[]> {
+  const params = new URLSearchParams();
+  if (filters?.q?.trim()) params.set('q', filters.q.trim());
+  if (filters?.city && filters.city !== 'Semua') params.set('city', filters.city);
+  if (filters?.interest && filters.interest !== 'Semua') params.set('interest', filters.interest);
+  if (filters?.onlineOnly) params.set('onlineOnly', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const data = await apiFetch<{ users: OnlineUserSummary[] }>(`/api/users${qs}`);
+  return data.users;
+}
+
+export interface SocialPayload {
+  friendIds: string[];
+  friendRequests: FriendRequestItem[];
+  sentRequestUserIds: string[];
+  directMessages: DirectMessage[];
+}
+
+export async function fetchSocialApi(userId: string): Promise<SocialPayload> {
+  return apiFetch<SocialPayload>(`/api/social/${encodeURIComponent(userId)}`);
+}
+
+export async function sendFriendRequestApi(fromUserId: string, toUserId: string): Promise<SocialPayload & { status: string }> {
+  return apiFetch('/api/social/friend-request', {
+    method: 'POST',
+    body: JSON.stringify({ fromUserId, toUserId }),
+  });
+}
+
+export async function respondFriendRequestApi(
+  requestId: string,
+  userId: string,
+  action: 'accept' | 'reject'
+): Promise<SocialPayload> {
+  return apiFetch('/api/social/friend-respond', {
+    method: 'POST',
+    body: JSON.stringify({ requestId, userId, action }),
+  });
+}
+
+export async function removeFriendApi(userId: string, friendId: string): Promise<SocialPayload> {
+  return apiFetch('/api/social/friend-remove', {
+    method: 'POST',
+    body: JSON.stringify({ userId, friendId }),
+  });
+}
+
+export async function sendDirectMessageApi(payload: {
+  fromUserId: string;
+  toUserId: string;
+  text: string;
+  roomInvite?: DirectMessage['roomInvite'];
+  gameInvite?: DirectMessage['gameInvite'];
+}): Promise<{ message: DirectMessage }> {
+  return apiFetch('/api/social/dm', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendRoomOrGameInviteApi(payload: {
+  fromUserId: string;
+  toUserId: string;
+  kind: 'voice' | 'game';
+  code: string;
+  name: string;
+  roomId?: string;
+  gameId?: GameId;
+}): Promise<{ invite: RoomOrGameInvite; message: DirectMessage }> {
+  return apiFetch('/api/social/invite', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

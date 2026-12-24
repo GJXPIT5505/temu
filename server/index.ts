@@ -5,14 +5,18 @@ import express from 'express';
 import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
 import { AccessToken } from 'livekit-server-sdk';
-import { SEED_ROOMS } from '../shared/seedData.ts';
 import type {
+  DirectMessage,
+  FriendRequestItem,
   GameId,
+  InterestTag,
   LiveKitTokenResponse,
   LivePresenceStats,
+  OnlineUserSummary,
   RoomCapacity,
   RoomCategory,
   RoomMessage,
+  RoomOrGameInvite,
   RoomParticipant,
   SafetyReport,
   VoiceRoom,
@@ -81,10 +85,96 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
   }, 60_000);
   gcInterval.unref();
 
-  // In-memory Voice Rooms store seeded with live Nusantara rooms
+  // In-memory Voice Rooms, Real Users Directory & Social Graph (zero dummy NPCs)
   const rooms = new Map<string, VoiceRoom>();
   const roomMessages = new Map<string, RoomMessage[]>();
-  const socketPresence = new Map<string, { inRoom: boolean; playing: boolean }>();
+  const socketPresence = new Map<
+    string,
+    { inRoom: boolean; playing: boolean; gameId: GameId | null; userId: string | null }
+  >();
+  const userDirectory = new Map<
+    string,
+    {
+      id: string;
+      username: string;
+      displayName: string;
+      city: string;
+      bio: string;
+      avatarSeed: string;
+      avatarColor: string;
+      interests: InterestTag[];
+      visibility: 'public' | 'friends' | 'private';
+      updatedAt: number;
+    }
+  >();
+  const friendships = new Map<string, Set<string>>();
+  const friendRequestsStore = new Map<
+    string,
+    { id: string; fromUserId: string; toUserId: string; status: 'pending' | 'accepted' | 'rejected'; createdAt: number }
+  >();
+  const directMessagesStore: DirectMessage[] = [];
+
+  function upsertUserProfile(raw: Record<string, unknown>) {
+    const id = String(raw.id ?? raw.userId ?? '').trim();
+    if (!id) return null;
+    const prev = userDirectory.get(id);
+    const entry = {
+      id,
+      username: String(raw.username ?? prev?.username ?? 'teman_temu').trim().slice(0, 32),
+      displayName: String(raw.displayName ?? prev?.displayName ?? 'Teman TEMU').trim().slice(0, 60),
+      city: String(raw.city ?? prev?.city ?? 'Indonesia').trim().slice(0, 60),
+      bio: String(raw.bio ?? prev?.bio ?? '').trim().slice(0, 220),
+      avatarSeed: String(raw.avatarSeed ?? prev?.avatarSeed ?? id).slice(0, 60),
+      avatarColor: String(raw.avatarColor ?? prev?.avatarColor ?? '#C96B45').slice(0, 24),
+      interests: Array.isArray(raw.interests)
+        ? (raw.interests.slice(0, 6) as InterestTag[])
+        : prev?.interests ?? (['Random Talk'] as InterestTag[]),
+      visibility:
+        raw.visibility === 'friends' || raw.visibility === 'private'
+          ? (raw.visibility as 'friends' | 'private')
+          : prev?.visibility ?? 'public',
+      updatedAt: Date.now(),
+    };
+    userDirectory.set(id, entry);
+    return entry;
+  }
+
+  function getOnlineUserMap(): Map<string, { activity: 'online' | 'in-room' | 'playing'; activeGameId: GameId | null }> {
+    const map = new Map<string, { activity: 'online' | 'in-room' | 'playing'; activeGameId: GameId | null }>();
+    for (const p of socketPresence.values()) {
+      if (!p.userId) continue;
+      const activity = p.playing ? 'playing' : p.inRoom ? 'in-room' : 'online';
+      const existing = map.get(p.userId);
+      if (!existing || activity === 'playing' || (activity === 'in-room' && existing.activity === 'online')) {
+        map.set(p.userId, { activity, activeGameId: p.gameId });
+      }
+    }
+    return map;
+  }
+
+  function getOnlineUserSummaries(): OnlineUserSummary[] {
+    const onlineMap = getOnlineUserMap();
+    const list: OnlineUserSummary[] = [];
+    for (const [uid, info] of onlineMap.entries()) {
+      const prof = userDirectory.get(uid);
+      if (!prof || prof.visibility === 'private') continue;
+      list.push({
+        id: prof.id,
+        username: prof.username,
+        displayName: prof.displayName,
+        city: prof.city,
+        bio: prof.bio,
+        avatarSeed: prof.avatarSeed,
+        avatarColor: prof.avatarColor,
+        interests: prof.interests,
+        online: true,
+        activity: info.activity,
+        activeGameId: info.activeGameId,
+      });
+      if (list.length >= 200) break;
+    }
+    return list;
+  }
 
   function getPresenceStats(): LivePresenceStats {
     let inRoomsCount = 0;
@@ -97,11 +187,57 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       onlineCount: socketPresence.size,
       inRoomsCount,
       playingCount,
+      onlineUsers: getOnlineUserSummaries(),
     };
   }
 
   function broadcastPresence() {
     io.emit('presence:stats', getPresenceStats());
+  }
+
+  function emitToUser(userId: string, event: string, data: unknown) {
+    io.fetchSockets()
+      .then((sockets) => {
+        for (const s of sockets) {
+          if (s.data.userId === userId) s.emit(event, data);
+        }
+      })
+      .catch(() => {});
+  }
+
+  function buildSocialPayload(userId: string) {
+    const friendIds = Array.from(friendships.get(userId) ?? []);
+    const incomingRequests: FriendRequestItem[] = [];
+    const sentRequestUserIds: string[] = [];
+    for (const req of friendRequestsStore.values()) {
+      if (req.toUserId === userId && req.status === 'pending') {
+        const sender = userDirectory.get(req.fromUserId);
+        if (sender) {
+          incomingRequests.push({
+            id: req.id,
+            fromUser: {
+              id: sender.id,
+              username: sender.username,
+              displayName: sender.displayName,
+              city: sender.city,
+              avatarSeed: sender.avatarSeed,
+              avatarColor: sender.avatarColor,
+              interests: sender.interests,
+            },
+            toUserId: req.toUserId,
+            status: req.status,
+            createdAt: req.createdAt,
+          });
+        }
+      }
+      if (req.fromUserId === userId && req.status === 'pending') {
+        sentRequestUserIds.push(req.toUserId);
+      }
+    }
+    const directMessages = directMessagesStore.filter(
+      (m) => m.fromUserId === userId || m.toUserId === userId
+    );
+    return { friendIds, friendRequests: incomingRequests, sentRequestUserIds, directMessages };
   }
 
   function getBanMessage(userId: string): string | null {
@@ -140,67 +276,6 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       .catch(() => {});
   }
 
-  for (const seed of SEED_ROOMS) {
-    const participants: RoomParticipant[] = [
-      {
-        ...seed.host,
-        role: 'host',
-        isMuted: false,
-        isSpeaking: false,
-        handRaised: false,
-        requestedToSpeak: false,
-        listenOnly: false,
-        joinedAt: Date.now() - 1800_000,
-      },
-      ...seed.initialGuests.map((g) => ({
-        userId: g.userId,
-        username: g.username,
-        displayName: g.displayName,
-        city: g.city,
-        avatarSeed: g.avatarSeed,
-        avatarColor: g.avatarColor,
-        role: 'speaker' as const,
-        isMuted: !g.speaking,
-        isSpeaking: Boolean(g.speaking),
-        handRaised: false,
-        requestedToSpeak: false,
-        listenOnly: false,
-        joinedAt: Date.now() - 900_000,
-      })),
-    ];
-
-    rooms.set(seed.id, {
-      id: seed.id,
-      code: seed.code,
-      name: seed.name,
-      description: seed.description,
-      category: seed.category,
-      capacity: seed.capacity,
-      isPrivate: seed.isPrivate,
-      language: seed.language,
-      interests: seed.interests,
-      hostId: seed.host.userId,
-      openMic: seed.openMic,
-      activeGameId: null,
-      participants,
-      bannedUserIds: [],
-      createdAt: Date.now() - 3600_000,
-    });
-
-    roomMessages.set(seed.id, [
-      {
-        id: `msg-seed-${seed.id}`,
-        roomId: seed.id,
-        userId: seed.host.userId,
-        username: seed.host.username,
-        displayName: seed.host.displayName,
-        text: `Selamat datang di ${seed.name}! Jaga obrolan tetap ramah & seru ya ✨`,
-        createdAt: Date.now() - 600_000,
-        type: 'chat',
-      },
-    ]);
-  }
-
   function sanitizeRoomForPublicList(room: VoiceRoom): VoiceRoom {
     return {
       ...room,
@@ -236,6 +311,190 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     }
     return { ok: false, error: 'Room ini bersifat Private. Masukkan kode room yang benar.' };
   }
+
+  // ===================== REAL USERS, ONLINE & FRIENDS REST API =====================
+  app.post('/api/users/upsert', (req, res) => {
+    const saved = upsertUserProfile((req.body ?? {}) as Record<string, unknown>);
+    if (!saved) return res.status(400).json({ error: 'User ID diperlukan.' });
+    broadcastPresence();
+    res.json({ user: saved });
+  });
+
+  app.get('/api/users', (req, res) => {
+    const q = String(req.query.q ?? '').trim().toLowerCase();
+    const city = String(req.query.city ?? '').trim();
+    const interest = String(req.query.interest ?? '').trim();
+    const onlineOnly = req.query.onlineOnly === 'true';
+    const onlineMap = getOnlineUserMap();
+
+    const users: OnlineUserSummary[] = [];
+    for (const prof of userDirectory.values()) {
+      if (prof.visibility === 'private') continue;
+      const onInfo = onlineMap.get(prof.id);
+      if (onlineOnly && !onInfo) continue;
+      if (city && city !== 'Semua' && prof.city !== city) continue;
+      if (interest && interest !== 'Semua' && !prof.interests.includes(interest as InterestTag)) continue;
+      if (q) {
+        const hay = `${prof.displayName} ${prof.username} ${prof.city} ${prof.bio}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      users.push({
+        id: prof.id,
+        username: prof.username,
+        displayName: prof.displayName,
+        city: prof.city,
+        bio: prof.bio,
+        avatarSeed: prof.avatarSeed,
+        avatarColor: prof.avatarColor,
+        interests: prof.interests,
+        online: Boolean(onInfo),
+        activity: onInfo?.activity,
+        activeGameId: onInfo?.activeGameId ?? null,
+      });
+    }
+    users.sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
+    res.json({ users: users.slice(0, 200) });
+  });
+
+  app.get('/api/social/:userId', (req, res) => {
+    const userId = String(req.params.userId ?? '').trim();
+    if (!userId) return res.status(400).json({ error: 'userId diperlukan.' });
+    res.json(buildSocialPayload(userId));
+  });
+
+  app.post('/api/social/friend-request', (req, res) => {
+    const { fromUserId, toUserId } = req.body ?? {};
+    const from = String(fromUserId ?? '').trim();
+    const to = String(toUserId ?? '').trim();
+    if (!from || !to || from === to) return res.status(400).json({ error: 'Data permintaan teman tidak valid.' });
+
+    if (friendships.get(from)?.has(to)) {
+      return res.json({ status: 'already-friends', ...buildSocialPayload(from) });
+    }
+
+    // If reverse pending request exists, auto-accept both sides!
+    const reverse = Array.from(friendRequestsStore.values()).find(
+      (r) => r.fromUserId === to && r.toUserId === from && r.status === 'pending'
+    );
+    if (reverse) {
+      reverse.status = 'accepted';
+      if (!friendships.has(from)) friendships.set(from, new Set());
+      if (!friendships.has(to)) friendships.set(to, new Set());
+      friendships.get(from)!.add(to);
+      friendships.get(to)!.add(from);
+      emitToUser(to, 'social:update', buildSocialPayload(to));
+      return res.json({ status: 'accepted', ...buildSocialPayload(from) });
+    }
+
+    const existing = Array.from(friendRequestsStore.values()).find(
+      (r) => r.fromUserId === from && r.toUserId === to && r.status === 'pending'
+    );
+    if (!existing) {
+      const id = `fr-${crypto.randomUUID().slice(0, 8)}`;
+      friendRequestsStore.set(id, { id, fromUserId: from, toUserId: to, status: 'pending', createdAt: Date.now() });
+    }
+    emitToUser(to, 'social:update', buildSocialPayload(to));
+    res.status(201).json({ status: 'pending', ...buildSocialPayload(from) });
+  });
+
+  app.post('/api/social/friend-respond', (req, res) => {
+    const { requestId, userId, action } = req.body ?? {};
+    const r = friendRequestsStore.get(String(requestId ?? ''));
+    if (!r || r.toUserId !== String(userId ?? '')) {
+      return res.status(404).json({ error: 'Permintaan pertemanan tidak ditemukan.' });
+    }
+    if (action === 'accept') {
+      r.status = 'accepted';
+      if (!friendships.has(r.fromUserId)) friendships.set(r.fromUserId, new Set());
+      if (!friendships.has(r.toUserId)) friendships.set(r.toUserId, new Set());
+      friendships.get(r.fromUserId)!.add(r.toUserId);
+      friendships.get(r.toUserId)!.add(r.fromUserId);
+    } else {
+      r.status = 'rejected';
+    }
+    emitToUser(r.fromUserId, 'social:update', buildSocialPayload(r.fromUserId));
+    res.json(buildSocialPayload(r.toUserId));
+  });
+
+  app.post('/api/social/friend-remove', (req, res) => {
+    const { userId, friendId } = req.body ?? {};
+    const u = String(userId ?? '').trim();
+    const f = String(friendId ?? '').trim();
+    if (!u || !f) return res.status(400).json({ error: 'Data tidak valid.' });
+    friendships.get(u)?.delete(f);
+    friendships.get(f)?.delete(u);
+    emitToUser(f, 'social:update', buildSocialPayload(f));
+    res.json(buildSocialPayload(u));
+  });
+
+  app.post('/api/social/dm', (req, res) => {
+    const { fromUserId, toUserId, text, roomInvite, gameInvite } = req.body ?? {};
+    const from = String(fromUserId ?? '').trim();
+    const to = String(toUserId ?? '').trim();
+    const trimmed = String(text ?? '').trim().slice(0, 600);
+    if (!from || !to || (!trimmed && !roomInvite && !gameInvite)) {
+      return res.status(400).json({ error: 'Pesan tidak boleh kosong.' });
+    }
+    const msg: DirectMessage = {
+      id: `dm-${crypto.randomUUID().slice(0, 8)}`,
+      fromUserId: from,
+      toUserId: to,
+      text: trimmed || (roomInvite ? `Yuk gabung Voice Room ${roomInvite.roomName}!` : `Yuk mabar ${gameInvite?.gameTitle}!`),
+      roomInvite,
+      gameInvite,
+      createdAt: Date.now(),
+    };
+    directMessagesStore.push(msg);
+    if (directMessagesStore.length > 2000) directMessagesStore.shift();
+    emitToUser(to, 'social:dm', msg);
+    emitToUser(from, 'social:dm', msg);
+    res.status(201).json({ message: msg });
+  });
+
+  app.post('/api/social/invite', (req, res) => {
+    const { fromUserId, toUserId, kind, code, name, roomId, gameId } = req.body ?? {};
+    const from = String(fromUserId ?? '').trim();
+    const to = String(toUserId ?? '').trim();
+    if (!from || !to || !code) return res.status(400).json({ error: 'Data undangan tidak lengkap.' });
+    const sender = userDirectory.get(from);
+    const invite: RoomOrGameInvite = {
+      id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+      kind: kind === 'game' ? 'game' : 'voice',
+      fromUserId: from,
+      fromDisplayName: sender?.displayName ?? 'Teman TEMU',
+      fromAvatarSeed: sender?.avatarSeed ?? from,
+      fromAvatarColor: sender?.avatarColor ?? '#C96B45',
+      toUserId: to,
+      roomId: roomId ? String(roomId) : undefined,
+      gameId: gameId ? (String(gameId) as GameId) : undefined,
+      code: String(code).trim().toUpperCase(),
+      name: String(name ?? 'Room TEMU').slice(0, 100),
+      createdAt: Date.now(),
+    };
+    const dm: DirectMessage = {
+      id: `dm-${crypto.randomUUID().slice(0, 8)}`,
+      fromUserId: from,
+      toUserId: to,
+      text:
+        invite.kind === 'game'
+          ? `🎮 Yuk main bareng ${invite.name}! Klik untuk langsung gabung.`
+          : `🎙️ Yuk ngobrol di Voice Room "${invite.name}"! Klik untuk langsung masuk.`,
+      roomInvite:
+        invite.kind === 'voice' && invite.roomId
+          ? { roomId: invite.roomId, roomCode: invite.code, roomName: invite.name }
+          : undefined,
+      gameInvite:
+        invite.kind === 'game' && invite.gameId
+          ? { gameId: invite.gameId, sessionCode: invite.code, gameTitle: invite.name }
+          : undefined,
+      createdAt: Date.now(),
+    };
+    directMessagesStore.push(dm);
+    emitToUser(to, 'social:invite', invite);
+    emitToUser(to, 'social:dm', dm);
+    emitToUser(from, 'social:dm', dm);
+    res.status(201).json({ invite, message: dm });
+  });
 
   // ===================== REST API =====================
   app.get('/api/health', (_req, res) => {
@@ -544,17 +803,55 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     let joinedGameSessionId: string | null = null;
     let lastSelfStateAt = 0;
 
-    socketPresence.set(socket.id, { inRoom: false, playing: false });
+    socketPresence.set(socket.id, { inRoom: false, playing: false, gameId: null, userId: null });
     broadcastPresence();
 
     socket.on('presence:activity', ({ activity, gameId }: { activity?: string; gameId?: string | null }) => {
       const entry = socketPresence.get(socket.id);
       if (!entry) return;
       const nextPlaying = activity === 'playing' && Boolean(gameId);
-      if (entry.playing !== nextPlaying) {
+      const nextGameId = nextPlaying ? (gameId as GameId) : null;
+      if (entry.playing !== nextPlaying || entry.gameId !== nextGameId) {
         entry.playing = nextPlaying;
+        entry.gameId = nextGameId;
         broadcastPresence();
       }
+    });
+
+    socket.on('room:invite-game', ({ roomId, gameId, gameTitle, code }, cb) => {
+      if (!currentUserId || !roomId || !code) return cb?.({ error: 'Data tidak lengkap.' });
+      const room = rooms.get(String(roomId));
+      if (!room) return cb?.({ error: 'Room tidak ditemukan.' });
+      const sender = room.participants.find((p) => p.userId === currentUserId);
+      const msg: RoomMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        roomId: room.id,
+        userId: currentUserId,
+        username: sender?.username ?? 'host',
+        displayName: sender?.displayName ?? 'Teman TEMU',
+        text: `🎮 Mengajak main ${gameTitle || gameId}! Kode Game: ${code}`,
+        createdAt: Date.now(),
+        type: 'system',
+      };
+      const list = roomMessages.get(room.id) ?? [];
+      list.push(msg);
+      roomMessages.set(room.id, list);
+      io.to(`voice:${room.id}`).emit('room:message', msg);
+      io.to(`voice:${room.id}`).emit('room:game-invite', {
+        id: `rinv-${crypto.randomUUID().slice(0, 8)}`,
+        kind: 'game',
+        fromUserId: currentUserId,
+        fromDisplayName: sender?.displayName ?? 'Teman TEMU',
+        fromAvatarSeed: sender?.avatarSeed ?? currentUserId,
+        fromAvatarColor: sender?.avatarColor ?? '#C96B45',
+        toUserId: 'room',
+        roomId: room.id,
+        gameId,
+        code,
+        name: gameTitle || gameId,
+        createdAt: Date.now(),
+      });
+      cb?.({ ok: true });
     });
 
     // Lobby room subscription so only users browsing rooms receive coalesced snapshots
@@ -794,10 +1091,16 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       cb?.({ session: res.session, secret: gameEngine.getSecretForPlayer(sessionId, currentUserId) });
     });
 
-    socket.on('game:identify', ({ userId }) => {
+    socket.on('game:identify', ({ userId, profile }) => {
       if (userId) {
         socket.data.userId = userId;
         currentUserId = userId;
+        const pEntry = socketPresence.get(socket.id);
+        if (pEntry) pEntry.userId = userId;
+        if (profile && typeof profile === 'object') {
+          upsertUserProfile({ id: userId, ...profile });
+        }
+        broadcastPresence();
       }
     });
 
@@ -806,7 +1109,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       const res = gameEngine.handleAction(sessionId, currentUserId, action);
       if (res.error || !res.session) return cb?.({ error: res.error });
       io.to(`game:${sessionId}`).emit('game:state', res.session);
-      if (action?.type === 'next-round') {
+      if (action?.type === 'next-round' || res.secretsUpdated) {
         io.in(`game:${sessionId}`)
           .fetchSockets()
           .then((sockets) => {
@@ -851,9 +1154,8 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
 
     room.participants = room.participants.filter((p) => p.userId !== userId);
 
-    // Room cleanup for user-created empty rooms
-    const isSeedRoom = SEED_ROOMS.some((s) => s.id === roomId);
-    if (room.participants.length === 0 && !isSeedRoom) {
+    // Clean up empty rooms
+    if (room.participants.length === 0) {
       rooms.delete(roomId);
       roomMessages.delete(roomId);
       broadcastPublicRooms();

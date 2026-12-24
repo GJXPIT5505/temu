@@ -9,7 +9,7 @@ import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
 import { playSfx } from '../games/soundSynth';
 
 export function HomeDashboard() {
-  const { user, rooms, setRoute, openVoiceRoom, openGame, communityUsers, friendIds, livekitConfigured, serverOnline, liveStats } = useTemu();
+  const { user, rooms, setRoute, openVoiceRoom, openGame, communityUsers, friendIds, serverOnline, liveStats, setShowOnlineModal } = useTemu();
 
   const [now, setNow] = useState(() => new Date());
   const [quoteIdx, setQuoteIdx] = useState(() => Math.floor(Math.random() * 5));
@@ -125,30 +125,30 @@ export function HomeDashboard() {
         </div>
       </section>
 
-      {/* Live Online & Voice Status Strip */}
+      {/* Live Online Status Strip (Clickable to view online users) */}
       <div className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/8 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2 text-[#6A6357]">
+        <button
+          type="button"
+          onClick={() => setShowOnlineModal(true)}
+          className="flex flex-wrap items-center gap-2 text-[#6A6357] hover:text-[#24231F] transition text-left"
+        >
           <span
             className={`h-2 w-2 rounded-full ${
               serverOnline ? 'bg-[#2E7D5B] animate-pulse' : 'bg-[#C96B45]'
             }`}
           />
           <span>
-            <strong className="text-[#264A3D]">{serverOnline ? Math.max(1, liveStats.onlineCount) : 0} orang online</strong>
+            <strong className="text-[#264A3D] underline decoration-[#264A3D]/30 underline-offset-2">
+              {serverOnline ? Math.max(1, liveStats.onlineCount).toLocaleString('id-ID') : 0} orang online
+            </strong>
             {' · '}
             <strong className="text-[#24231F]">{liveStats.inRoomsCount} di Voice Room</strong>
             {' · '}
             <strong className="text-[#C96B45]">{liveStats.playingCount} sedang main</strong>
-            {' · '}
-            {livekitConfigured ? (
-              <strong className="text-[#264A3D]">LiveKit Voice Aktif</strong>
-            ) : (
-              <span className="text-[#C96B45] font-medium">LiveKit Voice belum diset</span>
-            )}
           </span>
-        </div>
-        <button onClick={() => setRoute('explore')} className="font-semibold text-[#264A3D] hover:text-[#C96B45]">
-          Temukan Teman →
+        </button>
+        <button onClick={() => setRoute('friends')} className="font-semibold text-[#264A3D] hover:text-[#C96B45]">
+          Cari &amp; Tambah Teman →
         </button>
       </div>
 
@@ -167,42 +167,57 @@ export function HomeDashboard() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {rooms.slice(0, 4).map((room) => (
-                <div key={room.id} className="temu-card temu-card-interactive p-5 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[#C96B45]">{room.category}</span>
-                      <span className="font-semibold text-[#264A3D]">
-                        {room.participants.length}/{room.capacity} orang
-                      </span>
+            {rooms.length === 0 ? (
+              <div className="temu-card p-6 text-center space-y-2">
+                <p className="text-sm font-bold text-[#24231F]">Belum ada Voice Room yang sedang buka.</p>
+                <p className="text-xs text-[#6A6357]">
+                  Buat room pertamamu sekarang dan bagikan link invite ke teman-temanmu!
+                </p>
+                <button
+                  onClick={() => setRoute('rooms')}
+                  className="mt-1 temu-btn-primary rounded-full px-5 py-2 text-xs font-bold"
+                >
+                  Buat Voice Room
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {rooms.slice(0, 4).map((room) => (
+                  <div key={room.id} className="temu-card temu-card-interactive p-5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[#C96B45]">{room.category}</span>
+                        <span className="font-semibold text-[#264A3D]">
+                          {room.participants.length}/{room.capacity} orang
+                        </span>
+                      </div>
+                      <h3 className="mt-2 text-sm font-bold leading-snug">{room.name}</h3>
+                      <p className="mt-1 text-xs text-[#6A6357] line-clamp-2">{room.description}</p>
                     </div>
-                    <h3 className="mt-2 text-sm font-bold leading-snug">{room.name}</h3>
-                    <p className="mt-1 text-xs text-[#6A6357] line-clamp-2">{room.description}</p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#24231F]/6 flex items-center justify-between">
-                    <div className="flex -space-x-2">
-                      {room.participants.slice(0, 4).map((p) => (
-                        <TemuAvatar
-                          key={p.userId}
-                          seed={p.avatarSeed}
-                          color={p.avatarColor}
-                          name={p.displayName}
-                          size={28}
-                          speaking={p.isSpeaking}
-                        />
-                      ))}
+                    <div className="mt-4 pt-3 border-t border-[#24231F]/6 flex items-center justify-between">
+                      <div className="flex -space-x-2">
+                        {room.participants.slice(0, 4).map((p) => (
+                          <TemuAvatar
+                            key={p.userId}
+                            seed={p.avatarSeed}
+                            color={p.avatarColor}
+                            name={p.displayName}
+                            size={28}
+                            speaking={p.isSpeaking}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        onClick={() => openVoiceRoom(room)}
+                        className="rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1.5 text-xs font-semibold transition"
+                      >
+                        Gabung
+                      </button>
                     </div>
-                    <button
-                      onClick={() => openVoiceRoom(room)}
-                      className="rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1.5 text-xs font-semibold transition"
-                    >
-                      Gabung
-                    </button>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Quick Play Featured Games WITH Cute Illustrations */}

@@ -144,7 +144,11 @@ export class AuthoritativeGameEngine {
         return { drawWord: internal.secrets.drawWord };
       }
       const word = String(internal.secrets.drawWord ?? '');
-      return { wordMask: word.replace(/[A-Za-z]/g, '_ ') };
+      const mask = word
+        .split('')
+        .map((ch) => (ch === ' ' ? '  ' : '_'))
+        .join(' ');
+      return { wordMask: mask };
     }
     return {};
   }
@@ -157,9 +161,9 @@ export class AuthoritativeGameEngine {
     if (!id) return { error: 'Sesi game tidak ditemukan. Periksa kode room game.' };
 
     const internal = this.sessions.get(id)!;
+    internal.lastActivityAt = Date.now();
     const existing = internal.pub.players.find((p) => p.userId === player.userId);
     if (existing) {
-      // Reconnection support
       existing.connected = true;
       existing.displayName = player.displayName;
       return { session: this.getSanitizedSession(id)! };
@@ -195,6 +199,15 @@ export class AuthoritativeGameEngine {
       internal.pub.hostId = internal.pub.players[0].userId;
     }
 
+    // If active turn player left, pass turn cleanly to next player
+    if (internal.pub.turnUserId === userId) {
+      internal.pub.turnUserId = internal.pub.players[0].userId;
+      if (internal.pub.gameId === 'gambar-dan-tebak' && internal.pub.state) {
+        internal.pub.state.drawerId = internal.pub.players[0].userId;
+        internal.pub.state.drawerName = internal.pub.players[0].displayName;
+      }
+    }
+
     return { session: this.getSanitizedSession(sessionId), deleted: false };
   }
 
@@ -203,6 +216,7 @@ export class AuthoritativeGameEngine {
     if (!internal) return { error: 'Sesi tidak ditemukan.' };
     if (internal.pub.hostId !== requesterId) return { error: 'Hanya host yang dapat memulai game.' };
 
+    internal.lastActivityAt = Date.now();
     internal.pub.status = 'playing';
     internal.pub.round = 1;
     internal.pub.players.forEach((p) => {
@@ -210,6 +224,7 @@ export class AuthoritativeGameEngine {
     });
 
     const gameId = internal.pub.gameId;
+    const seed = crypto.randomInt(1, 2_000_000_000);
 
     if (gameId === 'impostor-nusantara') {
       const freshPairs = IMPOSTOR_PAIRS_ID.filter((p) => !internal.usedItemKeys.has(p[0]));
@@ -230,24 +245,34 @@ export class AuthoritativeGameEngine {
       internal.secrets = { impostorId, citizenWord, impostorWord, roles };
       internal.pub.turnUserId = players[0].userId;
       internal.pub.state = {
+        seed,
         phase: 'clues', // clues -> vote -> reveal
         clues: [] as { userId: string; displayName: string; clue: string }[],
         votes: {} as Record<string, string>,
         reveal: null,
       };
     } else if (gameId === 'gambar-dan-tebak') {
+      // Ensure at least 1 turn per player if group is larger than default maxRounds
+      const minTurns = Math.max(internal.pub.maxRounds, internal.pub.players.length);
+      internal.pub.maxRounds = minTurns;
       const freshWords = DRAW_WORDS_ID.filter((w) => !internal.usedItemKeys.has(w));
-      const wordDeck = shuffleServer(freshWords.length >= internal.pub.maxRounds ? freshWords : DRAW_WORDS_ID);
-      if (freshWords.length < internal.pub.maxRounds) internal.usedItemKeys.clear();
+      const wordDeck = shuffleServer(freshWords.length >= minTurns ? freshWords : DRAW_WORDS_ID);
+      if (freshWords.length < minTurns) internal.usedItemKeys.clear();
       const word = wordDeck[0];
       internal.usedItemKeys.add(word);
+      const firstDrawer = internal.pub.players[0];
       internal.secrets = { drawWord: word, wordDeck, guessedBy: new Set<string>() };
-      internal.pub.turnUserId = internal.pub.players[0].userId;
+      internal.pub.turnUserId = firstDrawer.userId;
       internal.pub.timerEndsAt = Date.now() + 75_000;
       internal.pub.state = {
-        drawerId: internal.pub.players[0].userId,
+        seed,
+        drawerId: firstDrawer.userId,
+        drawerName: firstDrawer.displayName,
         wordLength: word.length,
-        guesses: [] as { userId: string; displayName: string; text: string; correct: boolean }[],
+        guessedUserIds: [] as string[],
+        allGuessed: false,
+        lastWordReveal: null as string | null,
+        guesses: [] as { id: string; userId: string; displayName: string; text: string; correct: boolean }[],
         strokes: [] as unknown[],
       };
     } else if (gameId === 'quiz-nusantara') {
@@ -260,11 +285,13 @@ export class AuthoritativeGameEngine {
       internal.pub.timerEndsAt = Date.now() + 20_000;
       const q = shuffledDeck[0];
       internal.pub.state = {
+        seed,
         questionIndex: 0,
         totalQuestions: shuffledDeck.length,
         question: q.q,
         options: q.options,
         answeredCount: 0,
+        answeredUserIds: [] as string[],
         lastReveal: null,
       };
     } else if (gameId === 'balap-kelereng') {
@@ -273,6 +300,7 @@ export class AuthoritativeGameEngine {
         positions[p.userId] = 0;
       });
       internal.pub.state = {
+        seed,
         positions,
         finishOrder: [] as string[],
         startedAt: Date.now(),
@@ -280,24 +308,63 @@ export class AuthoritativeGameEngine {
     } else if (gameId === 'suit-online') {
       internal.secrets = { moves: {} as Record<string, string> };
       internal.pub.state = {
+        seed,
+        variant: 'nusantara',
         lockedUserIds: [] as string[],
         lastOutcome: null,
       };
     } else {
+      internal.pub.turnUserId = internal.pub.players[0].userId;
       internal.pub.state = {
+        seed,
         roundPromptIndex: 0,
         submissions: [] as { userId: string; displayName: string; payload: unknown }[],
+        shared: {
+          stageIdx: 0,
+          turnIdx: 0,
+          answers: {} as Record<string, unknown>,
+          votes: {} as Record<string, string>,
+          entries: [] as { id: string; userId: string; displayName: string; text: string; tag?: string }[],
+          data: {} as Record<string, unknown>,
+        },
       };
     }
 
     return { session: this.getSanitizedSession(sessionId)! };
   }
 
+  private advanceGambarRound(internal: InternalSession): void {
+    const prevWord = String(internal.secrets.drawWord ?? '');
+    if (internal.pub.round >= internal.pub.maxRounds) {
+      internal.pub.status = 'results';
+      return;
+    }
+    internal.pub.round += 1;
+    const nextDrawer = internal.pub.players[(internal.pub.round - 1) % internal.pub.players.length];
+    const wordDeck = (internal.secrets.wordDeck as string[]) ?? shuffleServer(DRAW_WORDS_ID);
+    const word = wordDeck[(internal.pub.round - 1) % wordDeck.length];
+    internal.usedItemKeys.add(word);
+    internal.secrets = { drawWord: word, wordDeck, guessedBy: new Set<string>() };
+    internal.pub.turnUserId = nextDrawer.userId;
+    internal.pub.timerEndsAt = Date.now() + 75_000;
+    internal.pub.state = {
+      seed: internal.pub.state.seed,
+      drawerId: nextDrawer.userId,
+      drawerName: nextDrawer.displayName,
+      wordLength: word.length,
+      guessedUserIds: [] as string[],
+      allGuessed: false,
+      lastWordReveal: prevWord || null,
+      guesses: [],
+      strokes: [],
+    };
+  }
+
   handleAction(
     sessionId: string,
     userId: string,
     action: { type: string; payload?: Record<string, unknown> }
-  ): { session?: AuthoritativeGameSession; error?: string; feedback?: string } {
+  ): { session?: AuthoritativeGameSession; error?: string; feedback?: string; secretsUpdated?: boolean } {
     const internal = this.sessions.get(sessionId);
     if (!internal) return { error: 'Sesi tidak ditemukan.' };
     internal.lastActivityAt = Date.now();
@@ -329,7 +396,6 @@ export class AuthoritativeGameEngine {
         if (!internal.pub.players.some((p) => p.userId === targetId)) return { error: 'Target voting tidak valid.' };
         st.votes[userId] = targetId;
         if (Object.keys(st.votes).length >= internal.pub.players.length) {
-          // Tally votes authoritatively
           const counts = new Map<string, number>();
           Object.values(st.votes).forEach((t) => counts.set(t, (counts.get(t) ?? 0) + 1));
           let topTarget = '';
@@ -349,6 +415,7 @@ export class AuthoritativeGameEngine {
           st.phase = 'reveal';
           st.reveal = {
             impostorId,
+            impostorName: internal.pub.players.find((p) => p.userId === impostorId)?.displayName ?? 'Impostor',
             votedOutId: topTarget,
             wargaWon,
             citizenWord: internal.secrets.citizenWord,
@@ -360,16 +427,20 @@ export class AuthoritativeGameEngine {
       }
     }
 
-    // 2. GAMBAR & TEBAK
+    // 2. GAMBAR & TEBAK (Live strokes + live guess feed + automatic drawer rotation)
     if (gameId === 'gambar-dan-tebak') {
       const st = internal.pub.state as {
         drawerId: string;
+        drawerName: string;
         wordLength: number;
-        guesses: { userId: string; displayName: string; text: string; correct: boolean }[];
+        guessedUserIds: string[];
+        allGuessed: boolean;
+        lastWordReveal: string | null;
+        guesses: { id: string; userId: string; displayName: string; text: string; correct: boolean }[];
         strokes: unknown[];
       };
       if (action.type === 'stroke' && st.drawerId === userId) {
-        if (st.strokes.length < 400) st.strokes.push(action.payload);
+        if (st.strokes.length < 1500) st.strokes.push(action.payload);
         return { session: this.getSanitizedSession(sessionId)! };
       }
       if (action.type === 'clear-canvas' && st.drawerId === userId) {
@@ -379,43 +450,34 @@ export class AuthoritativeGameEngine {
       if (action.type === 'guess' && st.drawerId !== userId) {
         const guess = String(action.payload?.text ?? '').trim();
         if (!guess) return { error: 'Tebakan kosong.' };
-        const answer = String(internal.secrets.drawWord ?? '').toLowerCase();
+        const answer = String(internal.secrets.drawWord ?? '').toLowerCase().trim();
         const guessedSet = internal.secrets.guessedBy as Set<string>;
         if (guessedSet.has(userId)) return { error: 'Kamu sudah menebak benar!' };
         const correct = guess.toLowerCase() === answer;
         st.guesses.push({
+          id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           userId,
           displayName: player.displayName,
           text: correct ? 'Menebak BENAR! 🎉' : guess.slice(0, 60),
           correct,
         });
+        if (st.guesses.length > 60) st.guesses.shift();
         if (correct) {
           guessedSet.add(userId);
+          st.guessedUserIds = Array.from(guessedSet);
           player.score += 120;
           const drawer = internal.pub.players.find((p) => p.userId === st.drawerId);
           if (drawer) drawer.score += 60;
+          const totalGuessers = Math.max(1, internal.pub.players.length - 1);
+          if (guessedSet.size >= totalGuessers) {
+            st.allGuessed = true;
+          }
         }
         return { session: this.getSanitizedSession(sessionId)!, feedback: correct ? 'Tebakan tepat! +120' : undefined };
       }
-      if (action.type === 'next-round' && internal.pub.hostId === userId) {
-        if (internal.pub.round >= internal.pub.maxRounds) {
-          internal.pub.status = 'results';
-          return { session: this.getSanitizedSession(sessionId)! };
-        }
-        internal.pub.round += 1;
-        const nextDrawer = internal.pub.players[(internal.pub.round - 1) % internal.pub.players.length];
-        const wordDeck = (internal.secrets.wordDeck as string[]) ?? shuffleServer(DRAW_WORDS_ID);
-        const word = wordDeck[(internal.pub.round - 1) % wordDeck.length];
-        internal.secrets = { drawWord: word, wordDeck, guessedBy: new Set<string>() };
-        internal.pub.turnUserId = nextDrawer.userId;
-        internal.pub.timerEndsAt = Date.now() + 75_000;
-        internal.pub.state = {
-          drawerId: nextDrawer.userId,
-          wordLength: word.length,
-          guesses: [],
-          strokes: [],
-        };
-        return { session: this.getSanitizedSession(sessionId)! };
+      if (action.type === 'next-round' && (internal.pub.hostId === userId || st.drawerId === userId)) {
+        this.advanceGambarRound(internal);
+        return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
       }
     }
 
@@ -427,6 +489,7 @@ export class AuthoritativeGameEngine {
         question: string;
         options: string[];
         answeredCount: number;
+        answeredUserIds: string[];
         lastReveal: unknown;
       };
       const deck = (internal.secrets.quizDeck as typeof SERVER_QUIZ_DECK) ?? SERVER_QUIZ_DECK;
@@ -439,6 +502,7 @@ export class AuthoritativeGameEngine {
 
         answered.add(userId);
         st.answeredCount = answered.size;
+        st.answeredUserIds = Array.from(answered);
         const isCorrect = idx === q.answerIndex;
         if (isCorrect) {
           const remainingMs = Math.max(0, (internal.pub.timerEndsAt ?? Date.now()) - Date.now());
@@ -464,11 +528,13 @@ export class AuthoritativeGameEngine {
         internal.pub.timerEndsAt = Date.now() + 20_000;
         const nq = deck[nextIdx];
         internal.pub.state = {
+          seed: internal.pub.state.seed,
           questionIndex: nextIdx,
           totalQuestions: deck.length,
           question: nq.q,
           options: nq.options,
           answeredCount: 0,
+          answeredUserIds: [],
           lastReveal: null,
         };
         return { session: this.getSanitizedSession(sessionId)! };
@@ -480,7 +546,7 @@ export class AuthoritativeGameEngine {
       const now = Date.now();
       const last = internal.lastBoostAt.get(userId) ?? 0;
       if (now - last < 110) {
-        return { session: this.getSanitizedSession(sessionId)! }; // server-side anti-autoclicker cap
+        return { session: this.getSanitizedSession(sessionId)! };
       }
       internal.lastBoostAt.set(userId, now);
       const st = internal.pub.state as {
@@ -502,53 +568,157 @@ export class AuthoritativeGameEngine {
     }
 
     // 5. SUIT ONLINE
-    if (gameId === 'suit-online' && action.type === 'pick-move') {
-      const move = String(action.payload?.move ?? '');
-      if (!['gajah', 'manusia', 'semut', 'batu', 'gunting', 'kertas'].includes(move)) {
-        return { error: 'Pilihan suit tidak valid.' };
+    if (gameId === 'suit-online') {
+      if (action.type === 'set-variant') {
+        const variant = action.payload?.variant === 'klasik' ? 'klasik' : 'nusantara';
+        internal.pub.state.variant = variant;
+        return { session: this.getSanitizedSession(sessionId)! };
       }
-      const moves = internal.secrets.moves as Record<string, string>;
-      moves[userId] = move;
-      const st = internal.pub.state as { lockedUserIds: string[]; lastOutcome: unknown };
-      st.lockedUserIds = Object.keys(moves);
-      if (st.lockedUserIds.length >= internal.pub.players.length) {
-        // Resolve points
-        const entries = Object.entries(moves);
-        if (entries.length >= 2) {
-          const [u1, m1] = entries[0];
-          const [u2, m2] = entries[1];
-          const beats: Record<string, string> = {
-            gajah: 'manusia',
-            manusia: 'semut',
-            semut: 'gajah',
-            batu: 'gunting',
-            gunting: 'kertas',
-            kertas: 'batu',
-          };
-          let winnerId: string | null = null;
-          if (beats[m1] === m2) winnerId = u1;
-          else if (beats[m2] === m1) winnerId = u2;
-          if (winnerId) {
-            const w = internal.pub.players.find((p) => p.userId === winnerId);
-            if (w) w.score += 100;
+      if (action.type === 'pick-move') {
+        const move = String(action.payload?.move ?? '');
+        if (!['gajah', 'manusia', 'semut', 'batu', 'gunting', 'kertas'].includes(move)) {
+          return { error: 'Pilihan suit tidak valid.' };
+        }
+        const moves = internal.secrets.moves as Record<string, string>;
+        moves[userId] = move;
+        const st = internal.pub.state as { lockedUserIds: string[]; lastOutcome: unknown };
+        st.lockedUserIds = Object.keys(moves);
+        if (st.lockedUserIds.length >= internal.pub.players.length) {
+          const entries = Object.entries(moves);
+          if (entries.length >= 2) {
+            const [u1, m1] = entries[0];
+            const [u2, m2] = entries[1];
+            const beats: Record<string, string> = {
+              gajah: 'manusia',
+              manusia: 'semut',
+              semut: 'gajah',
+              batu: 'gunting',
+              gunting: 'kertas',
+              kertas: 'batu',
+            };
+            let winnerId: string | null = null;
+            if (beats[m1] === m2) winnerId = u1;
+            else if (beats[m2] === m1) winnerId = u2;
+            if (winnerId) {
+              const w = internal.pub.players.find((p) => p.userId === winnerId);
+              if (w) w.score += 100;
+            }
+            st.lastOutcome = { moves: { ...moves }, winnerId, round: internal.pub.round };
           }
-          st.lastOutcome = { moves: { ...moves }, winnerId, round: internal.pub.round };
+          internal.secrets.moves = {};
+          st.lockedUserIds = [];
+          if (internal.pub.round >= internal.pub.maxRounds) {
+            internal.pub.status = 'results';
+          } else {
+            internal.pub.round += 1;
+          }
         }
-        internal.secrets.moves = {};
-        st.lockedUserIds = [];
-        if (internal.pub.round >= internal.pub.maxRounds) {
-          internal.pub.status = 'results';
-        } else {
-          internal.pub.round += 1;
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+    }
+
+    // 6. UNIVERSAL SYNCHRONIZED GROUP STATE FOR ALL OTHER MULTIPLAYER GAMES
+    if (action.type === 'sync-state') {
+      const p = action.payload ?? {};
+      const shared = (internal.pub.state.shared ?? {
+        stageIdx: 0,
+        turnIdx: 0,
+        answers: {},
+        votes: {},
+        entries: [],
+        data: {},
+      }) as {
+        stageIdx: number;
+        turnIdx: number;
+        answers: Record<string, unknown>;
+        votes: Record<string, string>;
+        entries: { id: string; userId: string; displayName: string; text: string; tag?: string }[];
+        data: Record<string, unknown>;
+      };
+
+      if (typeof p.scoreDelta === 'number' && Number.isFinite(p.scoreDelta)) {
+        const clamped = Math.max(-200, Math.min(500, Math.round(p.scoreDelta)));
+        player.score = Math.max(0, player.score + clamped);
+      }
+
+      if (p.patch && typeof p.patch === 'object') {
+        shared.data = { ...shared.data, ...(p.patch as Record<string, unknown>) };
+      }
+
+      if (p.appendEntry && typeof p.appendEntry === 'object') {
+        const e = p.appendEntry as { text?: string; tag?: string };
+        shared.entries = [
+          ...(shared.entries ?? []).slice(-120),
+          {
+            id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            userId,
+            displayName: player.displayName,
+            text: String(e.text ?? '').slice(0, 300),
+            tag: e.tag ? String(e.tag).slice(0, 40) : undefined,
+          },
+        ];
+      }
+
+      if (p.clearEntries) {
+        shared.entries = [];
+      }
+
+      if (p.answer !== undefined) {
+        shared.answers = { ...(shared.answers ?? {}), [userId]: p.answer };
+      }
+
+      if (typeof p.vote === 'string') {
+        shared.votes = { ...(shared.votes ?? {}), [userId]: p.vote };
+      }
+
+      if (p.rotateTurn) {
+        shared.turnIdx = (shared.turnIdx ?? 0) + 1;
+        internal.pub.turnUserId = internal.pub.players[shared.turnIdx % internal.pub.players.length]?.userId;
+      }
+
+      if (p.advanceStage) {
+        shared.stageIdx = (shared.stageIdx ?? 0) + 1;
+        internal.pub.round = shared.stageIdx + 1;
+        shared.answers = {};
+        shared.votes = {};
+        if (p.rotateOnAdvance !== false) {
+          shared.turnIdx = (shared.turnIdx ?? 0) + 1;
+          internal.pub.turnUserId = internal.pub.players[shared.turnIdx % internal.pub.players.length]?.userId;
         }
+        if (p.resetData && typeof p.resetData === 'object') {
+          shared.data = { ...(p.resetData as Record<string, unknown>) };
+        }
+      }
+
+      if (typeof p.setStageIdx === 'number') {
+        shared.stageIdx = Math.max(0, Math.floor(p.setStageIdx));
+        internal.pub.round = shared.stageIdx + 1;
+        shared.answers = {};
+        shared.votes = {};
+      }
+
+      internal.pub.state.shared = shared;
+
+      if (p.finish) {
+        internal.pub.status = 'results';
+      }
+
+      return { session: this.getSanitizedSession(sessionId)! };
+    }
+
+    // Live non-terminating score sync (for arcade multiplayer leaderboard)
+    if (action.type === 'sync-score') {
+      const rawScore = Number(action.payload?.score ?? 0);
+      if (Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 10000) {
+        player.score = Math.round(rawScore);
       }
       return { session: this.getSanitizedSession(sessionId)! };
     }
 
-    // 6. GENERIC VALIDATED SCORE / SUBMISSION FOR ALL OTHER MULTIPLAYER GAMES
+    // 7. GENERIC VALIDATED SCORE / SUBMISSION FOR ALL OTHER MULTIPLAYER GAMES
     if (action.type === 'submit-score') {
       const rawScore = Number(action.payload?.score ?? 0);
-      if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 5000) {
+      if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 10000) {
         return { error: 'Skor tidak lolos validasi server.' };
       }
       player.score = Math.round(rawScore);

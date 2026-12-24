@@ -1,19 +1,38 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { COMMUNITY_USERS } from '../../shared/seedData';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import type {
   DirectMessage,
   FriendRequestItem,
   GameId,
   InterestTag,
   LivePresenceStats,
-  ProfileVisibility,
+  OnlineUserSummary,
+  RoomMessage,
+  RoomOrGameInvite,
   UserProfile,
   VoiceRoom,
 } from '../../shared/types';
-import { fetchRoomsApi, fetchServerHealth, getSocket } from '../lib/realtime';
+import {
+  fetchRoomsApi,
+  fetchServerHealth,
+  fetchSocialApi,
+  fetchUsersApi,
+  getSocket,
+  joinRoomByCodeApi,
+  removeFriendApi,
+  respondFriendRequestApi,
+  sendDirectMessageApi,
+  sendFriendRequestApi,
+  sendRoomOrGameInviteApi,
+  upsertUserApi,
+} from '../lib/realtime';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { TemuVoiceClient, type VoiceConnectionState } from '../lib/voice';
 
 export type AppRoute = 'landing' | 'home' | 'games' | 'rooms' | 'explore' | 'friends' | 'profile' | 'admin';
+
+type PendingInviteLink =
+  | { kind: 'voice'; code: string }
+  | { kind: 'game'; gameId: GameId; code: string };
 
 interface TemuContextValue {
   route: AppRoute;
@@ -25,12 +44,37 @@ interface TemuContextValue {
   liveStats: LivePresenceStats;
   rooms: VoiceRoom[];
   refreshRooms: () => Promise<void>;
+  // Persistent Active Voice Room + LiveKit WebRTC state (survives route changes!)
   activeRoom: VoiceRoom | null;
   activeRoomCode?: string;
+  roomMessages: RoomMessage[];
+  voiceStatus: VoiceConnectionState;
+  micActive: boolean;
+  micError: string | null;
+  clearMicError: () => void;
+  localLevel: number;
+  listenOnly: boolean;
+  handRaised: boolean;
+  requestedSpeak: boolean;
+  voiceVolume: number;
+  activeSpeakers: string[];
   openVoiceRoom: (room: VoiceRoom, roomCode?: string) => void;
+  joinVoiceRoomByCode: (code: string) => Promise<string | null>;
   closeVoiceRoom: () => void;
+  toggleMic: () => Promise<void>;
+  toggleListenOnly: () => Promise<void>;
+  toggleHand: () => void;
+  toggleRequestSpeak: () => void;
+  setVoiceVolume: (v: number) => void;
+  sendRoomChat: (text: string) => Promise<string | null>;
+  moderateRoom: (action: string, targetUserId?: string, value?: boolean) => void;
+  broadcastGameToVoiceRoom: (gameId: GameId, gameTitle: string, code: string) => void;
+  // Games & Invite Link Auto-Join
   activeGameId: GameId | null;
+  pendingGameJoinCode: string | null;
+  clearPendingGameJoinCode: () => void;
   openGame: (gameId: GameId) => void;
+  openGameWithCode: (gameId: GameId, code: string) => void;
   closeGame: () => void;
   // Auth & Profile
   showAuthModal: boolean;
@@ -50,21 +94,38 @@ interface TemuContextValue {
   deleteAccount: () => Promise<void>;
   updateProfile: (patch: Partial<UserProfile>) => void;
   recordGameResult: (won: boolean) => void;
-  // Social: Friends, Following, DM, Safety
-  communityUsers: UserProfile[];
+  // Social: Real Users, Online Modal, Friends, Requests, DMs, Invites
+  communityUsers: OnlineUserSummary[];
+  onlineUsers: OnlineUserSummary[];
+  refreshUsers: (q?: string) => Promise<void>;
+  showOnlineModal: boolean;
+  setShowOnlineModal: (open: boolean) => void;
   friendIds: string[];
+  sentRequestUserIds: string[];
   followingIds: string[];
   blockedIds: string[];
   friendRequests: FriendRequestItem[];
   directMessages: DirectMessage[];
+  incomingInvites: RoomOrGameInvite[];
+  dismissInvite: (inviteId: string) => void;
+  acceptInvite: (invite: RoomOrGameInvite) => Promise<void>;
+  sendInviteToFriend: (
+    toUserId: string,
+    payload: { kind: 'voice' | 'game'; code: string; name: string; roomId?: string; gameId?: GameId }
+  ) => Promise<boolean>;
   toggleFollow: (userId: string) => void;
-  sendFriendRequest: (userId: string) => void;
-  acceptFriendRequest: (reqId: string) => void;
-  rejectFriendRequest: (reqId: string) => void;
-  removeFriend: (userId: string) => void;
+  sendFriendRequest: (userId: string) => Promise<void>;
+  acceptFriendRequest: (reqId: string) => Promise<void>;
+  rejectFriendRequest: (reqId: string) => Promise<void>;
+  removeFriend: (userId: string) => Promise<void>;
   blockUser: (userId: string) => void;
   unblockUser: (userId: string) => void;
-  sendDirectMessage: (toUserId: string, text: string, roomInvite?: DirectMessage['roomInvite']) => void;
+  sendDirectMessage: (
+    toUserId: string,
+    text: string,
+    roomInvite?: DirectMessage['roomInvite'],
+    gameInvite?: DirectMessage['gameInvite']
+  ) => Promise<void>;
   // Safety Modals
   reportTarget: { userId: string; displayName: string; roomId?: string } | null;
   setReportTarget: (t: { userId: string; displayName: string; roomId?: string } | null) => void;
@@ -73,7 +134,37 @@ interface TemuContextValue {
 }
 
 const STORAGE_KEY = 'temu_profile_v1';
-const SOCIAL_KEY = 'temu_social_v1';
+const LOCAL_PREFS_KEY = 'temu_local_social_prefs_v2';
+const PENDING_INVITE_KEY = 'temu_pending_invite_v1';
+const LEGACY_DUMMY_IDS = new Set([
+  'usr-nadia',
+  'usr-bagas',
+  'usr-chika',
+  'usr-daffa',
+  'usr-salsa',
+  'usr-raka',
+  'usr-tania',
+]);
+
+function readUrlInvite(): PendingInviteLink | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const roomCode = params.get('room')?.trim();
+    const gameId = params.get('game')?.trim() as GameId | null;
+    const gameCode = params.get('code')?.trim();
+    if (gameId && gameCode) {
+      return { kind: 'game', gameId, code: gameCode.toUpperCase() };
+    }
+    if (roomCode) {
+      return { kind: 'voice', code: roomCode.toUpperCase() };
+    }
+    const saved = sessionStorage.getItem(PENDING_INVITE_KEY);
+    if (saved) return JSON.parse(saved) as PendingInviteLink;
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 const TemuContext = createContext<TemuContextValue | null>(null);
 
@@ -94,62 +185,62 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     onlineCount: 0,
     inRoomsCount: 0,
     playingCount: 0,
+    onlineUsers: [],
   });
   const [rooms, setRooms] = useState<VoiceRoom[]>([]);
+  const [communityUsers, setCommunityUsers] = useState<OnlineUserSummary[]>([]);
+  const [showOnlineModal, setShowOnlineModal] = useState(false);
+
+  // Persistent Voice Room + LiveKit state
   const [activeRoom, setActiveRoom] = useState<VoiceRoom | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | undefined>(undefined);
+  const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([]);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceConnectionState>('idle');
+  const [micActive, setMicActive] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [localLevel, setLocalLevel] = useState(0);
+  const [listenOnly, setListenOnly] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
+  const [requestedSpeak, setRequestedSpeak] = useState(false);
+  const [voiceVolume, setVoiceVolumeState] = useState(85);
+  const [activeSpeakers, setActiveSpeakers] = useState<string[]>([]);
+  const voiceClientRef = useRef<TemuVoiceClient | null>(null);
+  const activeRoomIdRef = useRef<string | null>(null);
+
+  // Games & Invite Link Auto-Join
   const [activeGameId, setActiveGameId] = useState<GameId | null>(null);
+  const [pendingGameJoinCode, setPendingGameJoinCode] = useState<string | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<PendingInviteLink | null>(() => readUrlInvite());
+
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [reportTarget, setReportTarget] = useState<{ userId: string; displayName: string; roomId?: string } | null>(
     null
   );
   const [showGuidelines, setShowGuidelines] = useState(false);
 
-  // Social state
-  const [socialState, setSocialState] = useState<{
-    friendIds: string[];
-    followingIds: string[];
-    blockedIds: string[];
-    friendRequests: FriendRequestItem[];
-    directMessages: DirectMessage[];
-  }>(() => {
+  // Real Social State (backed by server/worker, zero dummy NPCs)
+  const [friendIds, setFriendIds] = useState<string[]>([]);
+  const [sentRequestUserIds, setSentRequestUserIds] = useState<string[]>([]);
+  const [friendRequests, setFriendRequests] = useState<FriendRequestItem[]>([]);
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [incomingInvites, setIncomingInvites] = useState<RoomOrGameInvite[]>([]);
+
+  const [localSocialPrefs, setLocalSocialPrefs] = useState<{ followingIds: string[]; blockedIds: string[] }>(() => {
     try {
-      const raw = localStorage.getItem(SOCIAL_KEY);
-      if (raw) return JSON.parse(raw);
+      // Remove legacy dummy social cache if present
+      localStorage.removeItem('temu_social_v1');
+      const raw = localStorage.getItem(LOCAL_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { followingIds?: string[]; blockedIds?: string[] };
+        return {
+          followingIds: (parsed.followingIds ?? []).filter((id) => !LEGACY_DUMMY_IDS.has(id)),
+          blockedIds: (parsed.blockedIds ?? []).filter((id) => !LEGACY_DUMMY_IDS.has(id)),
+        };
+      }
     } catch {
       // ignore
     }
-    return {
-      friendIds: ['usr-nadia', 'usr-bagas'],
-      followingIds: ['usr-nadia', 'usr-bagas', 'usr-daffa'],
-      blockedIds: [],
-      friendRequests: [
-        {
-          id: 'fr-seed-1',
-          fromUser: {
-            id: COMMUNITY_USERS[2].id,
-            username: COMMUNITY_USERS[2].username,
-            displayName: COMMUNITY_USERS[2].displayName,
-            city: COMMUNITY_USERS[2].city,
-            avatarSeed: COMMUNITY_USERS[2].avatarSeed,
-            avatarColor: COMMUNITY_USERS[2].avatarColor,
-            interests: COMMUNITY_USERS[2].interests,
-          },
-          toUserId: 'self',
-          status: 'pending',
-          createdAt: Date.now() - 3600_000,
-        },
-      ],
-      directMessages: [
-        {
-          id: 'dm-seed-1',
-          fromUserId: 'usr-nadia',
-          toUserId: 'self',
-          text: 'Halo! Nanti malam jadi mabar Impostor Nusantara di Angkringan Tugu kan?',
-          createdAt: Date.now() - 1200_000,
-        },
-      ],
-    };
+    return { followingIds: [], blockedIds: [] };
   });
 
   useEffect(() => {
@@ -163,11 +254,21 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SOCIAL_KEY, JSON.stringify(socialState));
+      localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(localSocialPrefs));
     } catch {
       // ignore
     }
-  }, [socialState]);
+  }, [localSocialPrefs]);
+
+  // Persist pending invite across OAuth redirects
+  useEffect(() => {
+    try {
+      if (pendingInvite) sessionStorage.setItem(PENDING_INVITE_KEY, JSON.stringify(pendingInvite));
+      else sessionStorage.removeItem(PENDING_INVITE_KEY);
+    } catch {
+      // ignore
+    }
+  }, [pendingInvite]);
 
   // Sync Supabase Auth session if configured
   useEffect(() => {
@@ -209,24 +310,132 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshUsers = useCallback(async (q?: string) => {
+    try {
+      const list = await fetchUsersApi(q ? { q } : undefined);
+      setCommunityUsers(list);
+    } catch {
+      // ignore offline
+    }
+  }, []);
+
+  const refreshSocial = useCallback(async (uid: string) => {
+    try {
+      const data = await fetchSocialApi(uid);
+      setFriendIds(data.friendIds ?? []);
+      setFriendRequests(data.friendRequests ?? []);
+      setSentRequestUserIds(data.sentRequestUserIds ?? []);
+      setDirectMessages(data.directMessages ?? []);
+    } catch {
+      // ignore offline
+    }
+  }, []);
+
+  // Disconnect voice cleanly helper
+  const disconnectVoiceSession = useCallback(() => {
+    if (activeRoomIdRef.current) {
+      getSocket().emit('room:leave');
+      activeRoomIdRef.current = null;
+    }
+    voiceClientRef.current?.disconnect();
+    voiceClientRef.current = null;
+    setActiveRoom(null);
+    setActiveRoomCode(undefined);
+    setRoomMessages([]);
+    setVoiceStatus('idle');
+    setMicActive(false);
+    setMicError(null);
+    setLocalLevel(0);
+    setListenOnly(false);
+    setHandRaised(false);
+    setRequestedSpeak(false);
+    setActiveSpeakers([]);
+  }, []);
+
+  // Global realtime socket subscriptions (Rooms, Presence, Persistent Voice Room, Social, Invites)
   useEffect(() => {
     refreshRooms();
+    refreshUsers();
     const socket = getSocket();
-    const onSnapshot = (list: VoiceRoom[]) => {
-      setRooms(list);
-    };
+
+    const onSnapshot = (list: VoiceRoom[]) => setRooms(list);
     const onPresence = (stats: LivePresenceStats) => {
-      if (stats && typeof stats.onlineCount === 'number') setLiveStats(stats);
+      if (stats && typeof stats.onlineCount === 'number') {
+        setLiveStats(stats);
+        if (stats.onlineUsers) {
+          setCommunityUsers((prev) => {
+            const onlineSet = new Map(stats.onlineUsers!.map((u) => [u.id, u]));
+            const merged = new Map<string, OnlineUserSummary>();
+            for (const u of prev) {
+              const live = onlineSet.get(u.id);
+              merged.set(u.id, live ? { ...u, ...live, online: true } : { ...u, online: false, activity: undefined });
+            }
+            for (const u of stats.onlineUsers!) {
+              merged.set(u.id, { ...merged.get(u.id), ...u, online: true });
+            }
+            return Array.from(merged.values());
+          });
+        }
+      }
     };
     const onConnect = () => {
       setServerOnline(true);
       socket.emit('rooms:subscribe');
+      if (user) {
+        socket.emit('game:identify', {
+          userId: user.id,
+          profile: {
+            username: user.username,
+            displayName: user.displayName,
+            city: user.city,
+            bio: user.bio,
+            avatarSeed: user.avatarSeed,
+            avatarColor: user.avatarColor,
+            interests: user.interests,
+            visibility: user.visibility,
+          },
+        });
+        void refreshSocial(user.id);
+      }
     };
     const onDisconnect = () => setServerOnline(false);
     const onAccountBanned = (data: { reason: string }) => {
-      setActiveRoom(null);
+      disconnectVoiceSession();
       setActiveGameId(null);
       alert(`Akun kamu telah ditangguhkan oleh Pengelola TEMU.\nAlasan: ${data.reason}`);
+    };
+    const onRoomState = (updated: VoiceRoom) => {
+      if (activeRoomIdRef.current === updated.id) {
+        setActiveRoom(updated);
+      }
+    };
+    const onRoomMessage = (msg: RoomMessage) => {
+      if (activeRoomIdRef.current === msg.roomId) {
+        setRoomMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      }
+    };
+    const onRoomKicked = (data: { reason: string }) => {
+      disconnectVoiceSession();
+      alert(data.reason);
+    };
+    const onSocialUpdate = (payload: {
+      friendIds: string[];
+      friendRequests: FriendRequestItem[];
+      sentRequestUserIds: string[];
+      directMessages?: DirectMessage[];
+    }) => {
+      if (payload.friendIds) setFriendIds(payload.friendIds);
+      if (payload.friendRequests) setFriendRequests(payload.friendRequests);
+      if (payload.sentRequestUserIds) setSentRequestUserIds(payload.sentRequestUserIds);
+      if (payload.directMessages) setDirectMessages(payload.directMessages);
+      void refreshUsers();
+    };
+    const onSocialDm = (msg: DirectMessage) => {
+      setDirectMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    };
+    const onSocialInvite = (invite: RoomOrGameInvite) => {
+      if (invite.fromUserId === user?.id) return;
+      setIncomingInvites((prev) => [invite, ...prev.filter((i) => i.id !== invite.id)].slice(0, 5));
     };
 
     socket.emit('rooms:subscribe');
@@ -235,6 +444,14 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('account:banned', onAccountBanned);
+    socket.on('room:state', onRoomState);
+    socket.on('room:message', onRoomMessage);
+    socket.on('room:kicked', onRoomKicked);
+    socket.on('social:update', onSocialUpdate);
+    socket.on('social:dm', onSocialDm);
+    socket.on('social:invite', onSocialInvite);
+    socket.on('room:game-invite', onSocialInvite);
+
     return () => {
       socket.emit('rooms:unsubscribe');
       socket.off('rooms:snapshot', onSnapshot);
@@ -242,14 +459,39 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('account:banned', onAccountBanned);
+      socket.off('room:state', onRoomState);
+      socket.off('room:message', onRoomMessage);
+      socket.off('room:kicked', onRoomKicked);
+      socket.off('social:update', onSocialUpdate);
+      socket.off('social:dm', onSocialDm);
+      socket.off('social:invite', onSocialInvite);
+      socket.off('room:game-invite', onSocialInvite);
     };
-  }, [refreshRooms]);
+  }, [refreshRooms, refreshUsers, refreshSocial, user, disconnectVoiceSession]);
 
+  // Identify & upsert user profile on login or profile edit
   useEffect(() => {
-    if (user) {
-      getSocket().emit('game:identify', { userId: user.id });
-    }
-  }, [user]);
+    if (!user) return;
+    getSocket().emit('game:identify', {
+      userId: user.id,
+      profile: {
+        username: user.username,
+        displayName: user.displayName,
+        city: user.city,
+        bio: user.bio,
+        avatarSeed: user.avatarSeed,
+        avatarColor: user.avatarColor,
+        interests: user.interests,
+        visibility: user.visibility,
+      },
+    });
+    upsertUserApi(user)
+      .then(() => {
+        void refreshUsers();
+        void refreshSocial(user.id);
+      })
+      .catch(() => {});
+  }, [user, refreshUsers, refreshSocial]);
 
   useEffect(() => {
     getSocket().emit('presence:activity', {
@@ -257,6 +499,298 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       gameId: activeGameId,
     });
   }, [activeGameId]);
+
+  // Broadcast local speaking threshold while mic is active (works from ANY page!)
+  const isLocalSpeaking = micActive && localLevel > 0.12;
+  useEffect(() => {
+    if (!micActive || !activeRoomIdRef.current) return;
+    getSocket().emit('room:self-state', {
+      roomId: activeRoomIdRef.current,
+      isMuted: false,
+      isSpeaking: isLocalSpeaking,
+    });
+  }, [isLocalSpeaking, micActive]);
+
+  // Cleanup LiveKit on page unload
+  useEffect(() => {
+    return () => {
+      voiceClientRef.current?.disconnect();
+    };
+  }, []);
+
+  // Persistent Voice Room Join (does NOT disconnect when switching menus!)
+  const openVoiceRoom = useCallback(
+    (room: VoiceRoom, roomCode?: string) => {
+      if (!user) {
+        setPendingInvite({ kind: 'voice', code: roomCode ?? room.code });
+        setShowAuthModal(true);
+        return;
+      }
+
+      // Already connected to this exact room -> just jump back to rooms view without interrupting audio/mic!
+      if (activeRoomIdRef.current === room.id && voiceClientRef.current) {
+        setRoute('rooms');
+        return;
+      }
+
+      // Switching from another room -> cleanly leave previous first
+      if (activeRoomIdRef.current && activeRoomIdRef.current !== room.id) {
+        disconnectVoiceSession();
+      }
+
+      const codeToUse = roomCode ?? room.code;
+      activeRoomIdRef.current = room.id;
+      setActiveRoom(room);
+      setActiveRoomCode(codeToUse);
+      setRoomMessages([]);
+      setMicError(null);
+      setListenOnly(false);
+      setHandRaised(false);
+      setRequestedSpeak(false);
+      setRoute('rooms');
+
+      // Record room history
+      setUser((prev) => {
+        if (!prev) return prev;
+        const entry = {
+          roomId: room.id,
+          roomName: room.name,
+          category: room.category,
+          joinedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        };
+        const dedup = prev.roomHistory.filter((h) => h.roomId !== room.id);
+        return { ...prev, roomHistory: [entry, ...dedup].slice(0, 12) };
+      });
+
+      const socket = getSocket();
+      socket.emit(
+        'room:join',
+        {
+          roomId: room.id,
+          roomCode: codeToUse,
+          listenOnly: false,
+          user: {
+            userId: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            city: user.city,
+            avatarSeed: user.avatarSeed,
+            avatarColor: user.avatarColor,
+          },
+        },
+        (res: { room?: VoiceRoom; messages?: RoomMessage[]; error?: string }) => {
+          if (res?.error) {
+            setMicError(res.error);
+            return;
+          }
+          if (res?.room) setActiveRoom(res.room);
+          if (res?.messages) setRoomMessages(res.messages);
+        }
+      );
+
+      const vc = new TemuVoiceClient({
+        onStateChange: (state) => {
+          setVoiceStatus(state);
+        },
+        onActiveSpeakersChange: (ids) => {
+          setActiveSpeakers(ids);
+        },
+        onLocalMicChange: (active) => {
+          setMicActive(active);
+          if (activeRoomIdRef.current) {
+            socket.emit('room:self-state', {
+              roomId: activeRoomIdRef.current,
+              isMuted: !active,
+              isSpeaking: false,
+            });
+          }
+        },
+        onLocalSpeakingLevel: (lvl) => {
+          setLocalLevel(lvl);
+        },
+      });
+      voiceClientRef.current = vc;
+      vc.setMasterVolume(voiceVolume / 100);
+      void vc.connect({
+        roomId: room.id,
+        roomCode: codeToUse,
+        userId: user.id,
+        displayName: user.displayName,
+        listenOnly: false,
+      });
+    },
+    [user, disconnectVoiceSession, voiceVolume]
+  );
+
+  const joinVoiceRoomByCode = useCallback(
+    async (code: string): Promise<string | null> => {
+      const clean = code.trim().toUpperCase();
+      if (!clean) return 'Kode room tidak valid.';
+      if (!user) {
+        setPendingInvite({ kind: 'voice', code: clean });
+        setShowAuthModal(true);
+        return null;
+      }
+      try {
+        const room = await joinRoomByCodeApi(clean, user.id);
+        openVoiceRoom(room, room.code);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    },
+    [user, openVoiceRoom]
+  );
+
+  const closeVoiceRoom = useCallback(() => {
+    disconnectVoiceSession();
+    void refreshRooms();
+  }, [disconnectVoiceSession, refreshRooms]);
+
+  const toggleMic = useCallback(async () => {
+    if (listenOnly) {
+      setMicError('Matikan mode Listen-Only terlebih dahulu untuk mengaktifkan mikrofon.');
+      return;
+    }
+    setMicError(null);
+    const next = !micActive;
+    const res = await voiceClientRef.current?.setMicrophoneEnabled(next);
+    if (res && !res.ok) {
+      setMicError(res.error ?? 'Gagal mengakses mikrofon.');
+    }
+  }, [listenOnly, micActive]);
+
+  const toggleListenOnly = useCallback(async () => {
+    const next = !listenOnly;
+    setListenOnly(next);
+    if (next && micActive) {
+      await voiceClientRef.current?.setMicrophoneEnabled(false);
+    }
+    if (activeRoomIdRef.current) {
+      getSocket().emit('room:self-state', { roomId: activeRoomIdRef.current, listenOnly: next, isMuted: true });
+    }
+  }, [listenOnly, micActive]);
+
+  const toggleHand = useCallback(() => {
+    const next = !handRaised;
+    setHandRaised(next);
+    if (activeRoomIdRef.current) {
+      getSocket().emit('room:self-state', { roomId: activeRoomIdRef.current, handRaised: next });
+    }
+  }, [handRaised]);
+
+  const toggleRequestSpeak = useCallback(() => {
+    const next = !requestedSpeak;
+    setRequestedSpeak(next);
+    if (activeRoomIdRef.current) {
+      getSocket().emit('room:self-state', {
+        roomId: activeRoomIdRef.current,
+        requestedToSpeak: next,
+        handRaised: next,
+      });
+    }
+  }, [requestedSpeak]);
+
+  const setVoiceVolume = useCallback((v: number) => {
+    setVoiceVolumeState(v);
+    voiceClientRef.current?.setMasterVolume(v / 100);
+  }, []);
+
+  const sendRoomChat = useCallback((text: string): Promise<string | null> => {
+    return new Promise((resolve) => {
+      if (!activeRoomIdRef.current || !text.trim()) {
+        resolve(null);
+        return;
+      }
+      getSocket().emit(
+        'room:chat',
+        { roomId: activeRoomIdRef.current, text },
+        (res: { error?: string }) => resolve(res?.error ?? null)
+      );
+    });
+  }, []);
+
+  const moderateRoom = useCallback((action: string, targetUserId?: string, value?: boolean) => {
+    if (!activeRoomIdRef.current) return;
+    getSocket().emit(
+      'room:moderate',
+      { roomId: activeRoomIdRef.current, action, targetUserId, value },
+      (res: { error?: string }) => {
+        if (res?.error) setMicError(res.error);
+      }
+    );
+  }, []);
+
+  const broadcastGameToVoiceRoom = useCallback((gameId: GameId, gameTitle: string, code: string) => {
+    if (!activeRoomIdRef.current) return;
+    getSocket().emit('room:invite-game', {
+      roomId: activeRoomIdRef.current,
+      gameId,
+      gameTitle,
+      code,
+    });
+  }, []);
+
+  const openGame = useCallback(
+    (gameId: GameId) => {
+      if (!user) {
+        setShowAuthModal(true);
+        return;
+      }
+      setActiveGameId(gameId);
+      setRoute('games');
+    },
+    [user]
+  );
+
+  const openGameWithCode = useCallback(
+    (gameId: GameId, code: string) => {
+      const clean = code.trim().toUpperCase();
+      if (!user) {
+        setPendingInvite({ kind: 'game', gameId, code: clean });
+        setShowAuthModal(true);
+        return;
+      }
+      setPendingGameJoinCode(clean);
+      setActiveGameId(gameId);
+      setRoute('games');
+    },
+    [user]
+  );
+
+  const closeGame = useCallback(() => {
+    setActiveGameId(null);
+    setPendingGameJoinCode(null);
+  }, []);
+
+  // Process URL invite links (?room=CODE or ?game=ID&code=CODE) immediately if logged in, or prompt auth
+  useEffect(() => {
+    if (!pendingInvite) return;
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+
+    const invite = pendingInvite;
+    setPendingInvite(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      url.searchParams.delete('game');
+      url.searchParams.delete('code');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    } catch {
+      // ignore
+    }
+
+    if (invite.kind === 'voice') {
+      void joinVoiceRoomByCode(invite.code);
+    } else if (invite.kind === 'game') {
+      setPendingGameJoinCode(invite.code);
+      setActiveGameId(invite.gameId);
+      setRoute('games');
+    }
+  }, [pendingInvite, user, joinVoiceRoomByCode]);
 
   const loginLocal = useCallback(
     (data: {
@@ -282,7 +816,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         online: true,
         visibility: 'public',
         ageVerified13Plus: data.ageVerified13Plus,
-        stats: { gamesPlayed: 3, gamesWon: 1, roomsHosted: 0, voiceMinutes: 25 },
+        stats: { gamesPlayed: 0, gamesWon: 0, roomsHosted: 0, voiceMinutes: 0 },
         roomHistory: [],
       };
       setAuthMode('local');
@@ -338,21 +872,22 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     if (supabase) await supabase.auth.signOut().catch(() => {});
-    setActiveRoom(null);
+    disconnectVoiceSession();
     setActiveGameId(null);
+    setPendingGameJoinCode(null);
     setUser(null);
     setRoute('landing');
-  }, []);
+  }, [disconnectVoiceSession]);
 
   const deleteAccount = useCallback(async () => {
     if (supabase) await supabase.auth.signOut().catch(() => {});
     localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(SOCIAL_KEY);
-    setActiveRoom(null);
+    localStorage.removeItem(LOCAL_PREFS_KEY);
+    disconnectVoiceSession();
     setActiveGameId(null);
     setUser(null);
     setRoute('landing');
-  }, []);
+  }, [disconnectVoiceSession]);
 
   const updateProfile = useCallback((patch: Partial<UserProfile>) => {
     setUser((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -373,55 +908,9 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
-  const openVoiceRoom = useCallback(
-    (room: VoiceRoom, roomCode?: string) => {
-      if (!user) {
-        setShowAuthModal(true);
-        return;
-      }
-      setActiveRoom(room);
-      setActiveRoomCode(roomCode ?? room.code);
-      setRoute('rooms');
-      setUser((prev) => {
-        if (!prev) return prev;
-        const entry = {
-          roomId: room.id,
-          roomName: room.name,
-          category: room.category,
-          joinedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-        };
-        const dedup = prev.roomHistory.filter((h) => h.roomId !== room.id);
-        return { ...prev, roomHistory: [entry, ...dedup].slice(0, 12) };
-      });
-    },
-    [user]
-  );
-
-  const closeVoiceRoom = useCallback(() => {
-    setActiveRoom(null);
-    setActiveRoomCode(undefined);
-    refreshRooms();
-  }, [refreshRooms]);
-
-  const openGame = useCallback(
-    (gameId: GameId) => {
-      if (!user) {
-        setShowAuthModal(true);
-        return;
-      }
-      setActiveGameId(gameId);
-      setRoute('games');
-    },
-    [user]
-  );
-
-  const closeGame = useCallback(() => {
-    setActiveGameId(null);
-  }, []);
-
-  // Social helpers
+  // Real Social Actions
   const toggleFollow = useCallback((userId: string) => {
-    setSocialState((prev) => ({
+    setLocalSocialPrefs((prev) => ({
       ...prev,
       followingIds: prev.followingIds.includes(userId)
         ? prev.followingIds.filter((id) => id !== userId)
@@ -429,86 +918,156 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const sendFriendRequest = useCallback((userId: string) => {
-    setSocialState((prev) => {
-      if (prev.friendIds.includes(userId)) return prev;
-      // In local discovery mode, immediately add to sent / auto-connect after confirmation or show pending
-      const already = prev.friendRequests.some((r) => r.toUserId === userId && r.status === 'pending');
-      if (already) return prev;
-      return {
+  const sendFriendRequest = useCallback(
+    async (toUserId: string) => {
+      if (!user) {
+        setShowAuthModal(true);
+        return;
+      }
+      if (toUserId === user.id) return;
+      try {
+        const res = await sendFriendRequestApi(user.id, toUserId);
+        setFriendIds(res.friendIds);
+        setFriendRequests(res.friendRequests);
+        setSentRequestUserIds(res.sentRequestUserIds);
+      } catch {
+        // ignore network hiccup
+      }
+    },
+    [user]
+  );
+
+  const acceptFriendRequest = useCallback(
+    async (reqId: string) => {
+      if (!user) return;
+      try {
+        const res = await respondFriendRequestApi(reqId, user.id, 'accept');
+        setFriendIds(res.friendIds);
+        setFriendRequests(res.friendRequests);
+        setSentRequestUserIds(res.sentRequestUserIds);
+      } catch {
+        // ignore
+      }
+    },
+    [user]
+  );
+
+  const rejectFriendRequest = useCallback(
+    async (reqId: string) => {
+      if (!user) return;
+      try {
+        const res = await respondFriendRequestApi(reqId, user.id, 'reject');
+        setFriendIds(res.friendIds);
+        setFriendRequests(res.friendRequests);
+        setSentRequestUserIds(res.sentRequestUserIds);
+      } catch {
+        // ignore
+      }
+    },
+    [user]
+  );
+
+  const removeFriend = useCallback(
+    async (targetId: string) => {
+      if (!user) return;
+      try {
+        const res = await removeFriendApi(user.id, targetId);
+        setFriendIds(res.friendIds);
+        setFriendRequests(res.friendRequests);
+        setSentRequestUserIds(res.sentRequestUserIds);
+      } catch {
+        // ignore
+      }
+    },
+    [user]
+  );
+
+  const blockUser = useCallback(
+    (userId: string) => {
+      setLocalSocialPrefs((prev) => ({
         ...prev,
-        friendIds: [...prev.friendIds, userId],
-      };
-    });
-  }, []);
-
-  const acceptFriendRequest = useCallback((reqId: string) => {
-    setSocialState((prev) => {
-      const req = prev.friendRequests.find((r) => r.id === reqId);
-      if (!req) return prev;
-      return {
-        ...prev,
-        friendIds: prev.friendIds.includes(req.fromUser.id)
-          ? prev.friendIds
-          : [...prev.friendIds, req.fromUser.id],
-        friendRequests: prev.friendRequests.map((r) =>
-          r.id === reqId ? { ...r, status: 'accepted' as const } : r
-        ),
-      };
-    });
-  }, []);
-
-  const rejectFriendRequest = useCallback((reqId: string) => {
-    setSocialState((prev) => ({
-      ...prev,
-      friendRequests: prev.friendRequests.map((r) =>
-        r.id === reqId ? { ...r, status: 'rejected' as const } : r
-      ),
-    }));
-  }, []);
-
-  const removeFriend = useCallback((userId: string) => {
-    setSocialState((prev) => ({
-      ...prev,
-      friendIds: prev.friendIds.filter((id) => id !== userId),
-    }));
-  }, []);
-
-  const blockUser = useCallback((userId: string) => {
-    setSocialState((prev) => ({
-      ...prev,
-      blockedIds: prev.blockedIds.includes(userId) ? prev.blockedIds : [...prev.blockedIds, userId],
-      friendIds: prev.friendIds.filter((id) => id !== userId),
-      followingIds: prev.followingIds.filter((id) => id !== userId),
-    }));
-  }, []);
+        blockedIds: prev.blockedIds.includes(userId) ? prev.blockedIds : [...prev.blockedIds, userId],
+        followingIds: prev.followingIds.filter((id) => id !== userId),
+      }));
+      if (user && friendIds.includes(userId)) {
+        void removeFriend(userId);
+      }
+    },
+    [user, friendIds, removeFriend]
+  );
 
   const unblockUser = useCallback((userId: string) => {
-    setSocialState((prev) => ({
+    setLocalSocialPrefs((prev) => ({
       ...prev,
       blockedIds: prev.blockedIds.filter((id) => id !== userId),
     }));
   }, []);
 
   const sendDirectMessage = useCallback(
-    (toUserId: string, text: string, roomInvite?: DirectMessage['roomInvite']) => {
+    async (
+      toUserId: string,
+      text: string,
+      roomInvite?: DirectMessage['roomInvite'],
+      gameInvite?: DirectMessage['gameInvite']
+    ) => {
+      if (!user) return;
       const trimmed = text.trim();
-      if (!trimmed && !roomInvite) return;
-      const msg: DirectMessage = {
-        id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        fromUserId: user?.id ?? 'self',
-        toUserId,
-        text: trimmed || `Yuk gabung ke room ${roomInvite?.roomName}!`,
-        roomInvite,
-        createdAt: Date.now(),
-      };
-      setSocialState((prev) => ({
-        ...prev,
-        directMessages: [...prev.directMessages, msg],
-      }));
+      if (!trimmed && !roomInvite && !gameInvite) return;
+      try {
+        const res = await sendDirectMessageApi({
+          fromUserId: user.id,
+          toUserId,
+          text: trimmed,
+          roomInvite,
+          gameInvite,
+        });
+        setDirectMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
+      } catch {
+        // ignore
+      }
     },
-    [user?.id]
+    [user]
   );
+
+  const sendInviteToFriend = useCallback(
+    async (
+      toUserId: string,
+      payload: { kind: 'voice' | 'game'; code: string; name: string; roomId?: string; gameId?: GameId }
+    ): Promise<boolean> => {
+      if (!user) return false;
+      try {
+        await sendRoomOrGameInviteApi({
+          fromUserId: user.id,
+          toUserId,
+          ...payload,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [user]
+  );
+
+  const dismissInvite = useCallback((inviteId: string) => {
+    setIncomingInvites((prev) => prev.filter((i) => i.id !== inviteId));
+  }, []);
+
+  const acceptInvite = useCallback(
+    async (invite: RoomOrGameInvite) => {
+      setIncomingInvites((prev) => prev.filter((i) => i.id !== invite.id));
+      if (invite.kind === 'voice') {
+        await joinVoiceRoomByCode(invite.code);
+      } else if (invite.kind === 'game' && invite.gameId) {
+        openGameWithCode(invite.gameId, invite.code);
+      }
+    },
+    [joinVoiceRoomByCode, openGameWithCode]
+  );
+
+  const onlineUsers = liveStats.onlineUsers && liveStats.onlineUsers.length > 0
+    ? liveStats.onlineUsers
+    : communityUsers.filter((u) => u.online);
 
   return (
     <TemuContext.Provider
@@ -524,10 +1083,33 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         refreshRooms,
         activeRoom,
         activeRoomCode,
+        roomMessages,
+        voiceStatus,
+        micActive,
+        micError,
+        clearMicError: () => setMicError(null),
+        localLevel,
+        listenOnly,
+        handRaised,
+        requestedSpeak,
+        voiceVolume,
+        activeSpeakers,
         openVoiceRoom,
+        joinVoiceRoomByCode,
         closeVoiceRoom,
+        toggleMic,
+        toggleListenOnly,
+        toggleHand,
+        toggleRequestSpeak,
+        setVoiceVolume,
+        sendRoomChat,
+        moderateRoom,
+        broadcastGameToVoiceRoom,
         activeGameId,
+        pendingGameJoinCode,
+        clearPendingGameJoinCode: () => setPendingGameJoinCode(null),
         openGame,
+        openGameWithCode,
         closeGame,
         showAuthModal,
         setShowAuthModal,
@@ -538,12 +1120,21 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         deleteAccount,
         updateProfile,
         recordGameResult,
-        communityUsers: COMMUNITY_USERS,
-        friendIds: socialState.friendIds,
-        followingIds: socialState.followingIds,
-        blockedIds: socialState.blockedIds,
-        friendRequests: socialState.friendRequests,
-        directMessages: socialState.directMessages,
+        communityUsers,
+        onlineUsers,
+        refreshUsers,
+        showOnlineModal,
+        setShowOnlineModal,
+        friendIds,
+        sentRequestUserIds,
+        followingIds: localSocialPrefs.followingIds,
+        blockedIds: localSocialPrefs.blockedIds,
+        friendRequests,
+        directMessages,
+        incomingInvites,
+        dismissInvite,
+        acceptInvite,
+        sendInviteToFriend,
         toggleFollow,
         sendFriendRequest,
         acceptFriendRequest,

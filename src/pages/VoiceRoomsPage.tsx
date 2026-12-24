@@ -10,18 +10,17 @@ import {
   Volume2,
   Headphones,
   LogOut,
-  Share2,
+  Link2,
   Shield,
   Crown,
   Send,
   UserX,
   Ban,
-  AlertTriangle,
   Check,
   Gamepad2,
   Flag,
   KeyRound,
-  Radio,
+  UserPlus,
 } from 'lucide-react';
 import {
   INTEREST_TAGS,
@@ -30,13 +29,11 @@ import {
   type InterestTag,
   type RoomCapacity,
   type RoomCategory,
-  type RoomMessage,
-  type VoiceRoom,
 } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
-import { createRoomApi, getSocket, joinRoomByCodeApi } from '../lib/realtime';
-import { TemuVoiceClient, type VoiceConnectionState } from '../lib/voice';
-import { TemuAvatar, VoiceWaveAnimation } from '../components/Illustrations';
+import { createRoomApi } from '../lib/realtime';
+import { TemuAvatar } from '../components/Illustrations';
+import { InviteFriendsModal } from '../components/InviteFriendsModal';
 
 export function VoiceRoomsPage() {
   const {
@@ -45,8 +42,8 @@ export function VoiceRoomsPage() {
     rooms,
     refreshRooms,
     activeRoom,
-    activeRoomCode,
     openVoiceRoom,
+    joinVoiceRoomByCode,
     closeVoiceRoom,
     setRoute,
     setReportTarget,
@@ -117,20 +114,14 @@ export function VoiceRoomsPage() {
       return;
     }
     setLobbyError(null);
-    try {
-      const room = await joinRoomByCodeApi(joinCodeInput, user.id);
-      setJoinCodeInput('');
-      openVoiceRoom(room, room.code);
-    } catch (err) {
-      setLobbyError(String(err));
-    }
+    const err = await joinVoiceRoomByCode(joinCodeInput);
+    if (err) setLobbyError(err);
+    else setJoinCodeInput('');
   };
 
   if (activeRoom && user) {
     return (
       <ActiveVoiceRoomView
-        initialRoom={activeRoom}
-        roomCode={activeRoomCode}
         onLeave={closeVoiceRoom}
         onOpenGames={() => setRoute('games')}
         onReport={(userId, displayName) => setReportTarget({ userId, displayName, roomId: activeRoom.id })}
@@ -515,237 +506,73 @@ export function VoiceRoomsPage() {
 }
 
 // ============================================================================
-// ACTIVE VOICE ROOM VIEW (LiveKit WebRTC + Socket.IO Presence/Chat/Moderation)
+// ACTIVE VOICE ROOM VIEW — Powered by persistent LiveKit + Socket in TemuContext
+// (Stays connected & mic stays live even when switching to other menus!)
 // ============================================================================
 function ActiveVoiceRoomView({
-  initialRoom,
-  roomCode,
   onLeave,
   onOpenGames,
   onReport,
 }: {
-  initialRoom: VoiceRoom;
-  roomCode?: string;
   onLeave: () => void;
   onOpenGames: () => void;
   onReport: (userId: string, displayName: string) => void;
 }) {
-  const { user, blockUser } = useTemu();
-  const [room, setRoom] = useState<VoiceRoom>(initialRoom);
-  const [messages, setMessages] = useState<RoomMessage[]>([]);
+  const {
+    user,
+    blockUser,
+    activeRoom,
+    roomMessages,
+    micActive,
+    micError,
+    listenOnly,
+    handRaised,
+    requestedSpeak,
+    voiceVolume,
+    activeSpeakers,
+    toggleMic,
+    toggleListenOnly,
+    toggleHand,
+    toggleRequestSpeak,
+    setVoiceVolume,
+    sendRoomChat,
+    moderateRoom,
+  } = useTemu();
+
   const [chatInput, setChatInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-
-  // Voice state — MIC IS ALWAYS OFF BY DEFAULT
-  const [voiceStatus, setVoiceStatus] = useState<VoiceConnectionState>('connecting');
-  const [voiceMessage, setVoiceMessage] = useState('Menghubungkan ke server suara…');
-  const [micActive, setMicActive] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
-  const [localLevel, setLocalLevel] = useState(0);
-  const [listenOnly, setListenOnly] = useState(false);
-  const [handRaised, setHandRaised] = useState(false);
-  const [requestedSpeak, setRequestedSpeak] = useState(false);
-  const [volume, setVolume] = useState(85);
-  const [activeSpeakers, setActiveSpeakers] = useState<string[]>([]);
-
-  const voiceClientRef = useRef<TemuVoiceClient | null>(null);
+  const [showInviteModal, setShowInviteModal] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [roomMessages]);
 
-  useEffect(() => {
-    if (!user) return;
-    const socket = getSocket();
-
-    socket.emit(
-      'room:join',
-      {
-        roomId: initialRoom.id,
-        roomCode: roomCode ?? initialRoom.code,
-        listenOnly: false,
-        user: {
-          userId: user.id,
-          username: user.username,
-          displayName: user.displayName,
-          city: user.city,
-          avatarSeed: user.avatarSeed,
-          avatarColor: user.avatarColor,
-        },
-      },
-      (res: { room?: VoiceRoom; messages?: RoomMessage[]; error?: string }) => {
-        if (res?.error) {
-          setMicError(res.error);
-          return;
-        }
-        if (res?.room) setRoom(res.room);
-        if (res?.messages) setMessages(res.messages);
-      }
-    );
-
-    const onRoomState = (updated: VoiceRoom) => setRoom(updated);
-    const onMessage = (msg: RoomMessage) => setMessages((prev) => [...prev, msg]);
-    const onKicked = (data: { reason: string }) => {
-      alert(data.reason);
-      onLeave();
-    };
-
-    socket.on('room:state', onRoomState);
-    socket.on('room:message', onMessage);
-    socket.on('room:kicked', onKicked);
-
-    // Connect LiveKit WebRTC client (explicitly keeps mic OFF)
-    const vc = new TemuVoiceClient({
-      onStateChange: (state, msg) => {
-        setVoiceStatus(state);
-        setVoiceMessage(msg);
-      },
-      onActiveSpeakersChange: (ids) => {
-        setActiveSpeakers(ids);
-      },
-      onLocalMicChange: (active) => {
-        setMicActive(active);
-        socket.emit('room:self-state', { roomId: initialRoom.id, isMuted: !active, isSpeaking: false });
-      },
-      onLocalSpeakingLevel: (lvl) => {
-        setLocalLevel(lvl);
-      },
-    });
-    voiceClientRef.current = vc;
-    vc.connect({
-      roomId: initialRoom.id,
-      roomCode: roomCode ?? initialRoom.code,
-      userId: user.id,
-      displayName: user.displayName,
-      listenOnly: false,
-    });
-
-    return () => {
-      socket.emit('room:leave');
-      socket.off('room:state', onRoomState);
-      socket.off('room:message', onMessage);
-      socket.off('room:kicked', onKicked);
-      vc.disconnect();
-    };
-  }, [initialRoom.id, initialRoom.code, roomCode, user, onLeave]);
-
-  // Reflect local speaking threshold over Socket.IO when mic is explicitly on
-  useEffect(() => {
-    if (!micActive) return;
-    const isSpeakingNow = localLevel > 0.12;
-    getSocket().emit('room:self-state', {
-      roomId: room.id,
-      isMuted: false,
-      isSpeaking: isSpeakingNow,
-    });
-  }, [localLevel > 0.12, micActive, room.id]);
+  if (!activeRoom) return null;
+  const room = activeRoom;
+  const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(room.code)}`;
 
   const selfParticipant = room.participants.find((p) => p.userId === user?.id);
   const isHostOrCohost = selfParticipant?.role === 'host' || selfParticipant?.role === 'cohost';
 
-  const handleToggleMic = async () => {
-    if (listenOnly) {
-      setMicError('Matikan mode Listen-Only terlebih dahulu untuk mengaktifkan mikrofon.');
-      return;
-    }
-    setMicError(null);
-    const next = !micActive;
-    const res = await voiceClientRef.current?.setMicrophoneEnabled(next);
-    if (res && !res.ok) {
-      setMicError(res.error ?? 'Gagal mengakses mikrofon.');
-    }
-  };
-
-  const handleToggleListenOnly = async () => {
-    const next = !listenOnly;
-    setListenOnly(next);
-    if (next && micActive) {
-      await voiceClientRef.current?.setMicrophoneEnabled(false);
-    }
-    getSocket().emit('room:self-state', { roomId: room.id, listenOnly: next, isMuted: true });
-  };
-
-  const handleToggleHand = () => {
-    const next = !handRaised;
-    setHandRaised(next);
-    getSocket().emit('room:self-state', { roomId: room.id, handRaised: next });
-  };
-
-  const handleRequestSpeak = () => {
-    const next = !requestedSpeak;
-    setRequestedSpeak(next);
-    getSocket().emit('room:self-state', { roomId: room.id, requestedToSpeak: next, handRaised: next });
-  };
-
-  const handleVolumeChange = (v: number) => {
-    setVolume(v);
-    voiceClientRef.current?.setMasterVolume(v / 100);
-  };
-
-  const handleModerate = (action: string, targetUserId?: string, value?: boolean) => {
-    getSocket().emit('room:moderate', { roomId: room.id, action, targetUserId, value }, (res: { error?: string }) => {
-      if (res?.error) setMicError(res.error);
-    });
-  };
-
-  const handleSendChat = (e: React.FormEvent) => {
+  const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     setChatError(null);
     if (!chatInput.trim()) return;
-    getSocket().emit('room:chat', { roomId: room.id, text: chatInput }, (res: { error?: string }) => {
-      if (res?.error) setChatError(res.error);
-      else setChatInput('');
-    });
+    const err = await sendRoomChat(chatInput);
+    if (err) setChatError(err);
+    else setChatInput('');
   };
 
   const handleCopyInvite = () => {
-    const shareText = `Gabung ke room TEMU "${room.name}"! Kode Room: ${room.code} — ${window.location.origin}/?room=${room.code}`;
-    navigator.clipboard?.writeText(shareText).catch(() => {});
+    navigator.clipboard?.writeText(inviteUrl).catch(() => {});
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
   return (
     <div className="space-y-5">
-      {/* Explicit Active Mic Safety Banner */}
-      {micActive && (
-        <div className="rounded-2xl bg-[#C96B45] text-[#FFF7E8] border-2 border-[#24231F] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 text-xs font-extrabold">
-            <span className="h-3 w-3 rounded-full bg-[#F4C66A] animate-ping" />
-            <span>
-              MIKROFON AKTIF —{' '}
-              {voiceStatus === 'connected'
-                ? 'Suaramu disiarkan langsung via LiveKit WebRTC (tidak direkam).'
-                : 'Mode Uji Mikrofon Lokal aktif (LiveKit SFU menunggu setup .env; audio tidak direkam).'}
-            </span>
-          </div>
-          <VoiceWaveAnimation active={localLevel > 0.08} color="#F4C66A" />
-        </div>
-      )}
-
-      {/* Honest LiveKit Voice Infrastructure Banner */}
-      <div
-        className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
-          voiceStatus === 'connected'
-            ? 'bg-[#264A3D]/12 border-[#264A3D]/30 text-[#264A3D]'
-            : 'bg-[#F4C66A]/35 border-[#24231F]/25 text-[#24231F]'
-        }`}
-      >
-        <div className="flex items-start sm:items-center gap-2 font-semibold">
-          {voiceStatus === 'connected' ? (
-            <Radio className="h-4 w-4 shrink-0 text-[#264A3D]" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-[#C96B45]" />
-          )}
-          <span>
-            <strong>Status Voice WebRTC:</strong> {voiceMessage}
-          </span>
-        </div>
-        <span className="text-[11px] font-bold opacity-80">Tidak merekam suara secara default</span>
-      </div>
-
       {/* Room Top Header */}
       <div className="temu-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -774,8 +601,14 @@ function ActiveVoiceRoomView({
             onClick={handleCopyInvite}
             className="temu-btn-secondary rounded-xl px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
           >
-            {copiedLink ? <Check className="h-3.5 w-3.5 text-[#264A3D]" /> : <Share2 className="h-3.5 w-3.5" />}
-            {copiedLink ? 'Link & Kode Disalin!' : 'Bagikan Room'}
+            {copiedLink ? <Check className="h-3.5 w-3.5 text-[#264A3D]" /> : <Link2 className="h-3.5 w-3.5" />}
+            {copiedLink ? 'Link Disalin!' : 'Salin Link Invite'}
+          </button>
+          <button
+            onClick={() => setShowInviteModal(true)}
+            className="temu-btn-secondary rounded-xl px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-[#C96B45]" /> Undang Teman
           </button>
           <button
             onClick={onOpenGames}
@@ -798,6 +631,16 @@ function ActiveVoiceRoomView({
         </div>
       )}
 
+      <InviteFriendsModal
+        open={showInviteModal}
+        onClose={() => setShowInviteModal(false)}
+        kind="voice"
+        code={room.code}
+        name={room.name}
+        roomId={room.id}
+        inviteUrl={inviteUrl}
+      />
+
       {/* Main Split: Participants Stage + Text Chat */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Stage & Voice Controls */}
@@ -809,7 +652,7 @@ function ActiveVoiceRoomView({
               </h2>
               {isHostOrCohost && (
                 <button
-                  onClick={() => handleModerate('toggle-open-mic', undefined, !room.openMic)}
+                  onClick={() => moderateRoom('toggle-open-mic', undefined, !room.openMic)}
                   className={`rounded-full px-3 py-1 text-[11px] font-extrabold border ${
                     room.openMic
                       ? 'bg-[#264A3D] text-[#FFF7E8] border-[#24231F]'
@@ -903,7 +746,7 @@ function ActiveVoiceRoomView({
                           <>
                             {p.requestedToSpeak && (
                               <button
-                                onClick={() => handleModerate('approve-speak', p.userId)}
+                                onClick={() => moderateRoom('approve-speak', p.userId)}
                                 title="Izinkan bicara"
                                 className="rounded-lg bg-[#264A3D] text-[#FFF7E8] px-1.5 py-1 text-[10px] font-bold"
                               >
@@ -911,7 +754,7 @@ function ActiveVoiceRoomView({
                               </button>
                             )}
                             <button
-                              onClick={() => handleModerate('mute', p.userId)}
+                              onClick={() => moderateRoom('mute', p.userId)}
                               title="Mute peserta"
                               className="rounded-lg bg-[#F6E9D2] p-1 hover:bg-[#F4C66A]"
                             >
@@ -919,7 +762,7 @@ function ActiveVoiceRoomView({
                             </button>
                             {selfParticipant?.role === 'host' && (
                               <button
-                                onClick={() => handleModerate('cohost', p.userId)}
+                                onClick={() => moderateRoom('cohost', p.userId)}
                                 title="Jadikan / lepas Co-Host"
                                 className="rounded-lg bg-[#F6E9D2] p-1 hover:bg-[#F4C66A]"
                               >
@@ -927,14 +770,14 @@ function ActiveVoiceRoomView({
                               </button>
                             )}
                             <button
-                              onClick={() => handleModerate('kick', p.userId)}
+                              onClick={() => moderateRoom('kick', p.userId)}
                               title="Kick peserta"
                               className="rounded-lg bg-[#F3C7C7] p-1 hover:bg-[#C96B45] hover:text-white"
                             >
                               <UserX className="h-3 w-3" />
                             </button>
                             <button
-                              onClick={() => handleModerate('ban', p.userId)}
+                              onClick={() => moderateRoom('ban', p.userId)}
                               title="Ban dari room"
                               className="rounded-lg bg-[#F3C7C7] p-1 hover:bg-[#24231F] hover:text-white"
                             >
@@ -968,7 +811,7 @@ function ActiveVoiceRoomView({
           <div className="temu-card p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={handleToggleMic}
+                onClick={() => void toggleMic()}
                 disabled={listenOnly}
                 className={`rounded-2xl px-4 py-2.5 text-xs font-extrabold border-2 border-[#24231F] inline-flex items-center gap-2 transition disabled:opacity-50 ${
                   micActive
@@ -981,7 +824,7 @@ function ActiveVoiceRoomView({
               </button>
 
               <button
-                onClick={handleToggleListenOnly}
+                onClick={() => void toggleListenOnly()}
                 className={`rounded-2xl px-3.5 py-2.5 text-xs font-bold border-[1.5px] inline-flex items-center gap-1.5 ${
                   listenOnly
                     ? 'bg-[#F4C66A] border-[#24231F] text-[#24231F]'
@@ -993,7 +836,7 @@ function ActiveVoiceRoomView({
               </button>
 
               <button
-                onClick={handleToggleHand}
+                onClick={toggleHand}
                 className={`rounded-2xl px-3.5 py-2.5 text-xs font-bold border-[1.5px] inline-flex items-center gap-1.5 ${
                   handRaised
                     ? 'bg-[#F4C66A] border-[#24231F]'
@@ -1006,7 +849,7 @@ function ActiveVoiceRoomView({
 
               {listenOnly && (
                 <button
-                  onClick={handleRequestSpeak}
+                  onClick={toggleRequestSpeak}
                   className="rounded-2xl px-3.5 py-2.5 text-xs font-extrabold bg-[#F3C7C7] border-[1.5px] border-[#24231F]"
                 >
                   {requestedSpeak ? 'Permintaan Terkirim ✓' : 'Minta Izin Bicara'}
@@ -1020,12 +863,12 @@ function ActiveVoiceRoomView({
                 type="range"
                 min={0}
                 max={100}
-                value={volume}
-                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                value={voiceVolume}
+                onChange={(e) => setVoiceVolume(Number(e.target.value))}
                 aria-label="Volume suara room"
                 className="w-24 accent-[#C96B45]"
               />
-              <span className="text-xs font-bold w-8 text-right">{volume}%</span>
+              <span className="text-xs font-bold w-8 text-right">{voiceVolume}%</span>
             </div>
           </div>
         </div>
@@ -1038,7 +881,7 @@ function ActiveVoiceRoomView({
           </div>
 
           <div className="flex-1 overflow-y-auto py-3 space-y-2.5 pr-1">
-            {messages.map((m) => (
+            {roomMessages.map((m) => (
               <div
                 key={m.id}
                 className={`rounded-2xl px-3 py-2 text-xs ${

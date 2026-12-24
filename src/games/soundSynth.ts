@@ -120,12 +120,14 @@ class TemuAudioManager {
 
   private bgmEl: HTMLAudioElement | null = null;
   private currentTrackId: BgmTrackId | null = null;
-  private bgmVolume = 0.28;
+  private bgmVolume = 0.24;
   private sfxVolume = 0.6;
   private bgmMuted = false;
   private sfxMuted = false;
   private fadeRaf: number | null = null;
   private unlockBound = false;
+  private userLockedTrack = false;
+  private listeners = new Set<() => void>();
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -135,10 +137,19 @@ class TemuAudioManager {
         if (document.hidden) {
           this.bgmEl.pause();
         } else if (this.currentTrackId) {
-          this.bgmEl.play().catch(() => {});
+          this.bgmEl.play().then(() => this.emitChange()).catch(() => {});
         }
       });
     }
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emitChange() {
+    for (const fn of this.listeners) fn();
   }
 
   private bindMobileUnlock() {
@@ -147,8 +158,22 @@ class TemuAudioManager {
     const unlock = () => {
       this.ensureContext();
       this.preloadCoreSfx();
-      if (this.bgmEl && !this.bgmMuted && this.bgmEl.paused && this.currentTrackId) {
-        this.bgmEl.play().catch(() => {});
+      if (!this.bgmMuted) {
+        if (!this.bgmEl) {
+          this.startBgm(this.currentTrackId ?? 'party');
+        } else if (this.bgmEl.paused) {
+          this.bgmEl.volume = this.bgmVolume;
+          this.bgmEl
+            .play()
+            .then(() => {
+              this.emitChange();
+              window.removeEventListener('pointerdown', unlock, true);
+              window.removeEventListener('keydown', unlock, true);
+              window.removeEventListener('touchstart', unlock, true);
+            })
+            .catch(() => {});
+          return;
+        }
       }
       window.removeEventListener('pointerdown', unlock, true);
       window.removeEventListener('keydown', unlock, true);
@@ -157,6 +182,15 @@ class TemuAudioManager {
     window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
     window.addEventListener('keydown', unlock, { capture: true, passive: true });
     window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+  }
+
+  ensureAutoplay(defaultTrack: BgmTrackId = 'party') {
+    if (typeof window === 'undefined') return;
+    if (!this.currentTrackId) {
+      this.startBgm(defaultTrack);
+    } else if (!this.bgmMuted && this.bgmEl && this.bgmEl.paused) {
+      this.bgmEl.play().then(() => this.emitChange()).catch(() => {});
+    }
   }
 
   ensureContext(): AudioContext | null {
@@ -248,22 +282,31 @@ class TemuAudioManager {
     src.start(0);
   }
 
-  startBgm(trackId: BgmTrackId) {
+  startBgm(trackId: BgmTrackId, userManual = false) {
     if (typeof window === 'undefined') return;
     const track = BGM_TRACKS[trackId];
     if (!track) return;
+    if (userManual) this.userLockedTrack = true;
+    if (!userManual && this.userLockedTrack && this.currentTrackId) return;
 
-    // Preload decoded SFX when entering a game arena so first tap has 0ms delay
+    // Preload decoded SFX so taps have 0ms delay
     this.preloadCoreSfx();
 
     if (this.currentTrackId === trackId && this.bgmEl) {
       if (!this.bgmMuted && this.bgmEl.paused) {
-        this.bgmEl.play().catch(() => {});
+        this.bgmEl
+          .play()
+          .then(() => {
+            this.fadeTo(this.bgmVolume, 350);
+            this.emitChange();
+          })
+          .catch(() => {});
       }
+      this.emitChange();
       return;
     }
 
-    this.stopBgmImmediate();
+    this.stopBgmImmediate(false);
 
     const audio = new Audio();
     audio.preload = 'metadata';
@@ -272,15 +315,18 @@ class TemuAudioManager {
     audio.volume = 0;
     this.bgmEl = audio;
     this.currentTrackId = trackId;
+    this.emitChange();
 
     if (!this.bgmMuted) {
       audio
         .play()
         .then(() => {
           this.fadeTo(this.bgmVolume, 450);
+          this.emitChange();
         })
         .catch(() => {
           // Will resume automatically on next user tap via bindMobileUnlock
+          this.emitChange();
         });
     }
   }
@@ -304,7 +350,7 @@ class TemuAudioManager {
     this.fadeRaf = requestAnimationFrame(step);
   }
 
-  stopBgmImmediate() {
+  stopBgmImmediate(notify = true) {
     if (this.fadeRaf !== null) {
       cancelAnimationFrame(this.fadeRaf);
       this.fadeRaf = null;
@@ -316,21 +362,31 @@ class TemuAudioManager {
       this.bgmEl = null;
     }
     this.currentTrackId = null;
+    if (notify) this.emitChange();
   }
 
   setBgmMuted(muted: boolean) {
     this.bgmMuted = muted;
-    if (!this.bgmEl) return;
+    if (!this.bgmEl) {
+      if (!muted) this.startBgm(this.currentTrackId ?? 'party', true);
+      this.emitChange();
+      return;
+    }
     if (muted) {
       this.bgmEl.pause();
+      this.emitChange();
     } else {
       this.bgmEl.volume = this.bgmVolume;
-      this.bgmEl.play().catch(() => {});
+      this.bgmEl
+        .play()
+        .then(() => this.emitChange())
+        .catch(() => this.emitChange());
     }
   }
 
   setSfxMuted(muted: boolean) {
     this.sfxMuted = muted;
+    this.emitChange();
   }
 
   setBgmVolume(vol: number) {
@@ -338,6 +394,7 @@ class TemuAudioManager {
     if (this.bgmEl && !this.bgmMuted) {
       this.bgmEl.volume = this.bgmVolume;
     }
+    this.emitChange();
   }
 
   getState() {

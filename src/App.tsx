@@ -3,6 +3,8 @@ import { TemuProvider, useTemu } from './context/TemuContext';
 import { AppShell } from './components/AppShell';
 import { AuthModal } from './components/AuthModal';
 import { SafetyModals } from './components/SafetyModals';
+import { FloatingBgmPlayer } from './components/FloatingBgmPlayer';
+import { OnlineUsersModal } from './components/OnlineUsersModal';
 import { LandingPage } from './pages/LandingPage';
 import { updatePageSeo } from './lib/seo';
 
@@ -39,6 +41,8 @@ function TemuRouter() {
     return (
       <>
         <LandingPage />
+        <FloatingBgmPlayer />
+        <OnlineUsersModal />
         <AuthModal />
         <SafetyModals />
       </>
@@ -56,6 +60,8 @@ function TemuRouter() {
         {route === 'profile' && <ProfilePage />}
         {route === 'admin' && <AdminModerationPage />}
       </Suspense>
+      <FloatingBgmPlayer />
+      <OnlineUsersModal />
       <AuthModal />
       <SafetyModals />
     </AppShell>

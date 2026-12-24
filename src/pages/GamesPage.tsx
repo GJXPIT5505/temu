@@ -10,12 +10,14 @@ import {
   Plus,
   Crown,
   Sparkles,
-  Volume2,
-  VolumeX,
   Music2,
   Mic,
   Users,
   X,
+  Link2,
+  Check,
+  UserPlus,
+  Radio,
 } from 'lucide-react';
 import { GAME_CATEGORIES, GAMES_CATALOG, getGameMeta } from '../../shared/gamesCatalog';
 import type { AuthoritativeGameSession, GameCategory, GameId, GameMeta, SessionLength } from '../../shared/types';
@@ -39,7 +41,8 @@ import {
 } from '../games/PartyAndCanvasGames';
 import { renderSocialOrDeckGame } from '../games/SocialAndDeckGames';
 import { GameIllustration } from '../components/GameIllustrations';
-import { BGM_TRACKS, gameAudio, getBgmForGame, playSfx, type BgmTrackId } from '../games/soundSynth';
+import { InviteFriendsModal } from '../components/InviteFriendsModal';
+import { gameAudio, getBgmForGame, playSfx } from '../games/soundSynth';
 
 // Angie-inspired pastel outer card frame + circular play button accents harmonized with TEMU palette
 const CARD_THEME: Record<
@@ -337,10 +340,17 @@ export function GamesPage() {
 }
 
 // ============================================================================
-// GAME ARENA WITH LIVE CC0 BACKSOUND (BGM) + SFX AUDIO CONTROL BAR
+// GAME ARENA — Synced Multiplayer Lobby (Invite Link + Invite Friends) & Live Play
 // ============================================================================
 function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
-  const { user, recordGameResult } = useTemu();
+  const {
+    user,
+    recordGameResult,
+    pendingGameJoinCode,
+    clearPendingGameJoinCode,
+    activeRoom,
+    broadcastGameToVoiceRoom,
+  } = useTemu();
   const meta = getGameMeta(gameId)!;
   const defaultBgm = getBgmForGame(gameId);
 
@@ -351,28 +361,51 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
   const [finalSummary, setFinalSummary] = useState('');
   const [finalWon, setFinalWon] = useState(false);
 
-  // Audio controls state
-  const [activeTrackId, setActiveTrackId] = useState<BgmTrackId>(defaultBgm.id);
-  const [bgmMuted, setBgmMuted] = useState(() => gameAudio.getState().bgmMuted);
-  const [sfxMuted, setSfxMuted] = useState(() => gameAudio.getState().sfxMuted);
-  const [bgmVolume, setBgmVolume] = useState(() => Math.round(gameAudio.getState().bgmVolume * 100));
-
   // Authoritative Multiplayer Socket.IO state
   const [mpSession, setMpSession] = useState<AuthoritativeGameSession | null>(null);
   const [mpSecret, setMpSecret] = useState<Record<string, unknown>>({});
   const [joinCode, setJoinCode] = useState('');
   const [mpError, setMpError] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [showInviteFriends, setShowInviteFriends] = useState(false);
+  const [invitedVoiceRoom, setInvitedVoiceRoom] = useState(false);
 
   const currentUserId = user?.id ?? 'guest-local';
   const currentUserName = user?.displayName ?? 'Pemain TEMU';
 
-  // Auto-play curated cozy CC0 Backsound when entering the game, stop cleanly on exit!
+  // Suggest game-appropriate BGM track without ever stopping global floating BGM on exit!
   useEffect(() => {
-    gameAudio.startBgm(activeTrackId);
-    return () => {
-      gameAudio.stopBgmImmediate();
-    };
-  }, [activeTrackId]);
+    gameAudio.startBgm(defaultBgm.id);
+  }, [defaultBgm.id]);
+
+  // Auto-join multiplayer room if user arrived via Invite Link (?game=X&code=Y) or Friend Invite
+  useEffect(() => {
+    if (!pendingGameJoinCode) return;
+    const code = pendingGameJoinCode;
+    clearPendingGameJoinCode();
+    setJoinCode(code);
+    setMpError(null);
+    getSocket().emit(
+      'game:join',
+      {
+        sessionIdOrCode: code,
+        player: {
+          userId: currentUserId,
+          displayName: currentUserName,
+          avatarSeed: user?.avatarSeed ?? currentUserId,
+          avatarColor: user?.avatarColor ?? '#264A3D',
+        },
+      },
+      (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
+        if (res?.error) setMpError(res.error);
+        else if (res?.session) {
+          setMpSession(res.session);
+          setMpSecret(res.secret ?? {});
+          setPhase(res.session.status === 'playing' ? 'playing' : 'mp-lobby');
+        }
+      }
+    );
+  }, [pendingGameJoinCode, clearPendingGameJoinCode, currentUserId, currentUserName, user?.avatarSeed, user?.avatarColor]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -415,29 +448,8 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
   const handleExit = () => {
     playSfx('back', 0.7);
-    gameAudio.stopBgmImmediate();
     leaveMpIfAny();
     onExit();
-  };
-
-  const handleToggleBgm = () => {
-    const next = !bgmMuted;
-    setBgmMuted(next);
-    gameAudio.setBgmMuted(next);
-    if (!next) gameAudio.startBgm(activeTrackId);
-    playSfx('switch', 0.6);
-  };
-
-  const handleToggleSfx = () => {
-    const next = !sfxMuted;
-    setSfxMuted(next);
-    gameAudio.setSfxMuted(next);
-    if (!next) playSfx('pop', 0.7);
-  };
-
-  const handleChangeVolume = (val: number) => {
-    setBgmVolume(val);
-    gameAudio.setBgmVolume(val / 100);
   };
 
   const handleCreateMp = () => {
@@ -544,8 +556,15 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     setPhase('playing');
   };
 
+  const handleScoreUpdate = (score: number) => {
+    if (mpSession) {
+      void sendMpAction('sync-score', { score });
+    }
+  };
+
   const gameProps: GameComponentProps = {
     onFinish: handleFinish,
+    onScoreUpdate: mpSession ? handleScoreUpdate : undefined,
     sessionLength,
     mpSession,
     mpSecret,
@@ -581,11 +600,27 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     }
   };
 
-  const currentTrack = BGM_TRACKS[activeTrackId];
+  const gameInviteUrl = mpSession
+    ? `${window.location.origin}/?game=${encodeURIComponent(gameId)}&code=${encodeURIComponent(mpSession.code)}`
+    : '';
+
+  const handleCopyGameInvite = () => {
+    if (!gameInviteUrl) return;
+    navigator.clipboard?.writeText(gameInviteUrl).catch(() => {});
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  const handleInviteActiveVoiceRoom = () => {
+    if (!mpSession || !activeRoom) return;
+    broadcastGameToVoiceRoom(gameId, meta.title, mpSession.code);
+    setInvitedVoiceRoom(true);
+    setTimeout(() => setInvitedVoiceRoom(false), 2500);
+  };
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
-      {/* Top Bar: Back + Live Backsound (BGM) & SFX Control Pill */}
+      {/* Top Bar: Back */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           onClick={handleExit}
@@ -594,62 +629,36 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
           <ArrowLeft className="h-3.5 w-3.5" /> Kembali ke Semua Game
         </button>
 
-        {/* Cozy BGM & SFX Audio Mixer Pill */}
-        <div className="flex flex-wrap items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1.5 shadow-xs text-xs">
-          <button
-            onClick={handleToggleBgm}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold transition ${
-              bgmMuted ? 'bg-[#F5E9D6] text-[#6A6357]' : 'bg-[#264A3D] text-[#FFFDF9]'
-            }`}
-            title={bgmMuted ? 'Nyalakan Backsound' : 'Matikan Backsound'}
-          >
-            <Music2 className={`h-3.5 w-3.5 ${!bgmMuted ? 'animate-pulse' : ''}`} />
-            <span>{bgmMuted ? 'BGM Off' : 'BGM On'}</span>
-          </button>
-
-          <select
-            value={activeTrackId}
-            onChange={(e) => {
-              const id = e.target.value as BgmTrackId;
-              setActiveTrackId(id);
-              setBgmMuted(false);
-              gameAudio.setBgmMuted(false);
-              gameAudio.startBgm(id);
-            }}
-            aria-label="Pilih backsound musik game"
-            className="bg-transparent text-[11px] font-semibold text-[#24231F] focus:outline-none max-w-[165px] truncate cursor-pointer"
-          >
-            {Object.values(BGM_TRACKS).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} ({t.vibe})
-              </option>
-            ))}
-          </select>
-
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={bgmVolume}
-            onChange={(e) => handleChangeVolume(Number(e.target.value))}
-            aria-label="Volume backsound"
-            className="w-16 accent-[#C96B45] hidden sm:block"
-          />
-
-          <button
-            onClick={handleToggleSfx}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold border transition ${
-              sfxMuted
-                ? 'bg-[#FFF7E8] text-[#6A6357] border-[#24231F]/10'
-                : 'bg-[#FBECE4] text-[#C96B45] border-[#C96B45]/25'
-            }`}
-            title="Toggle efek suara game"
-          >
-            {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            <span>SFX</span>
-          </button>
-        </div>
+        {mpSession && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleCopyGameInvite}
+              className="temu-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              {copiedInvite ? <Check className="h-3.5 w-3.5 text-[#264A3D]" /> : <Link2 className="h-3.5 w-3.5" />}
+              {copiedInvite ? 'Link Disalin!' : `Link Invite (${mpSession.code})`}
+            </button>
+            <button
+              onClick={() => setShowInviteFriends(true)}
+              className="temu-btn-forest rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <UserPlus className="h-3.5 w-3.5" /> Undang Teman
+            </button>
+          </div>
+        )}
       </div>
+
+      {mpSession && (
+        <InviteFriendsModal
+          open={showInviteFriends}
+          onClose={() => setShowInviteFriends(false)}
+          kind="game"
+          code={mpSession.code}
+          name={meta.title}
+          gameId={gameId}
+          inviteUrl={gameInviteUrl}
+        />
+      )}
 
       {mpError && (
         <div className="rounded-2xl bg-[#FCEEEF] border border-[#C96B45]/40 px-4 py-2.5 text-xs font-bold text-[#C96B45]">
@@ -670,7 +679,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
                   {meta.category}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#E9F2EC] text-[#264A3D] px-3 py-1 text-[11px] font-semibold">
-                  <Music2 className="h-3 w-3" /> {currentTrack.title}
+                  <Music2 className="h-3 w-3" /> {defaultBgm.title}
                 </span>
               </div>
               <h1 className="mt-3 text-3xl sm:text-4xl font-extrabold tracking-tight">{meta.title}</h1>
@@ -741,7 +750,6 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
               <button
                 onClick={() => {
                   playSfx('win', 0.75);
-                  if (!bgmMuted) gameAudio.startBgm(activeTrackId);
                   leaveMpIfAny();
                   setPlayKey((k) => k + 1);
                   setPhase('playing');
@@ -792,7 +800,9 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
             <div>
               <span className="text-xs font-bold text-[#C96B45]">Lobby Multiplayer · {meta.title}</span>
               <h2 className="text-2xl font-extrabold mt-0.5">Kode Room Game: {mpSession.code}</h2>
-              <p className="text-xs text-[#6A6357]">Bagikan kode ini ke teman di Voice Room untuk gabung bersamaan!</p>
+              <p className="text-xs text-[#6A6357]">
+                Bagikan link invite atau undang teman agar langsung masuk &amp; main dengan soal/tampilan yang sama!
+              </p>
             </div>
             {mpSession.hostId === currentUserId ? (
               <button onClick={handleStartMp} className="temu-btn-primary rounded-full px-6 py-3 text-sm font-bold">
@@ -803,6 +813,34 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
                 Menunggu Host memulai…
               </span>
             )}
+          </div>
+
+          {/* Direct Invite Link + Invite from Friends + Broadcast to Active Voice Room */}
+          <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-4 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleCopyGameInvite}
+                className="temu-btn-primary rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
+              >
+                {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                {copiedInvite ? 'Link Invite Disalin!' : 'Salin Link Invite'}
+              </button>
+              <button
+                onClick={() => setShowInviteFriends(true)}
+                className="temu-btn-forest rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Undang dari Pertemanan
+              </button>
+              {activeRoom && (
+                <button
+                  onClick={handleInviteActiveVoiceRoom}
+                  className="temu-btn-secondary rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Radio className="h-3.5 w-3.5 text-[#C96B45]" />
+                  {invitedVoiceRoom ? 'Undangan Terkirim ke Voice Room ✓' : `Ajak Semua di "${activeRoom.name}"`}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

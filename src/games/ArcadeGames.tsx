@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AuthoritativeGameSession, SessionLength } from '../../shared/types';
 import { playSfx } from './soundSynth';
-import { pickFreshDeck } from './gameUtils';
+import { getMpSeed, getSharedMpState, pickFreshDeck, shuffleArray } from './gameUtils';
 
 export interface GameComponentProps {
   onFinish: (score: number, summary: string, won?: boolean) => void;
@@ -610,7 +610,7 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
 // ============================================================================
 // 4. TAP SECEPATNYA — Zero-Delay PointerDown Reflex + 10s Turbo Sprint
 // ============================================================================
-export function TapSecepatnyaGame({ onFinish }: GameComponentProps) {
+export function TapSecepatnyaGame({ onFinish, onScoreUpdate }: GameComponentProps) {
   const [phase, setPhase] = useState<'wait' | 'go' | 'sprint'>('wait');
   const [goAt, setGoAt] = useState<number>(0);
   const [reactionMs, setReactionMs] = useState<number | null>(null);
@@ -667,6 +667,7 @@ export function TapSecepatnyaGame({ onFinish }: GameComponentProps) {
     }
     tapsRef.current += 1;
     setTaps(tapsRef.current);
+    if (tapsRef.current % 5 === 0) onScoreUpdate?.(tapsRef.current * 8);
     playSfx(tapsRef.current % 2 === 0 ? 'pop' : 'pop2', 0.65);
   };
 
@@ -723,61 +724,102 @@ const MEMORY_ICONS = [
   { key: 'gitar', emoji: '🎸', label: 'Akustik' },
 ];
 
-export function MemoryCardGame({ onFinish, sessionLength = 'medium' }: GameComponentProps) {
-  const pairCount = sessionLength === 'short' ? 6 : sessionLength === 'long' ? 10 : 8;
-  const [cards, setCards] = useState(() => {
-    const selected = pickFreshDeck('memory-card', MEMORY_ICONS, pairCount);
-    const deck = [...selected, ...selected].map((c, idx) => ({
-      ...c,
-      uid: idx,
-      flipped: false,
-      matched: false,
-    }));
-    for (let i = deck.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [deck[i], deck[j]] = [deck[j], deck[i]];
-    }
-    return deck;
+export function MemoryCardGame({
+  onFinish,
+  mpSession,
+  sendMpAction,
+  currentUserId,
+  sessionLength = 'medium',
+}: GameComponentProps) {
+  const effectiveLen = mpSession?.sessionLength ?? sessionLength;
+  const mpSeed = getMpSeed(mpSession);
+  const pairCount = effectiveLen === 'short' ? 6 : effectiveLen === 'long' ? 10 : 8;
+
+  const [baseCards] = useState(() => {
+    const selected = pickFreshDeck('memory-card', MEMORY_ICONS, pairCount, mpSeed);
+    const doubled = [...selected, ...selected];
+    const shuffled = shuffleArray(doubled, mpSeed !== undefined ? mpSeed + 77 : undefined);
+    return shuffled.map((c, idx) => ({ ...c, uid: idx }));
   });
-  const [picked, setPicked] = useState<number[]>([]);
+
+  const [localFlipped, setLocalFlipped] = useState<number[]>([]);
+  const [localMatched, setLocalMatched] = useState<number[]>([]);
   const [moves, setMoves] = useState(0);
   const [locked, setLocked] = useState(false);
 
+  const shared = getSharedMpState(mpSession);
+  const activePlayer = mpSession ? mpSession.players[shared.turnIdx % mpSession.players.length] : null;
+  const isMyTurn = !mpSession || mpSession.players.length <= 1 || activePlayer?.userId === currentUserId;
+
+  const mpFlipped = Array.isArray(shared.data.flippedIds) ? (shared.data.flippedIds as number[]) : [];
+  const mpMatched = Array.isArray(shared.data.matchedIds) ? (shared.data.matchedIds as number[]) : [];
+
+  const flippedIds = mpSession ? mpFlipped : localFlipped;
+  const matchedIds = mpSession ? mpMatched : localMatched;
+
   const handleFlip = (uid: number) => {
-    if (locked) return;
-    const card = cards.find((c) => c.uid === uid);
-    if (!card || card.flipped || card.matched) return;
+    if (locked || !isMyTurn) return;
+    if (flippedIds.includes(uid) || matchedIds.includes(uid)) return;
 
     playSfx('pop', 0.65);
-    const updated = cards.map((c) => (c.uid === uid ? { ...c, flipped: true } : c));
-    const nextPicked = [...picked, uid];
-    setCards(updated);
-    setPicked(nextPicked);
+    const nextPicked = [...flippedIds, uid];
 
+    if (mpSession && sendMpAction) {
+      if (nextPicked.length < 2) {
+        void sendMpAction('sync-state', { patch: { flippedIds: nextPicked, matchedIds } });
+        return;
+      }
+      setLocked(true);
+      void sendMpAction('sync-state', { patch: { flippedIds: nextPicked, matchedIds } });
+      const [aId, bId] = nextPicked;
+      const a = baseCards[aId];
+      const b = baseCards[bId];
+      if (a && b && a.key === b.key) {
+        playSfx('correct', 0.85);
+        const nextMatched = Array.from(new Set([...matchedIds, aId, bId]));
+        const allDone = nextMatched.length >= baseCards.length;
+        setTimeout(() => {
+          void sendMpAction('sync-state', {
+            patch: { flippedIds: [], matchedIds: nextMatched },
+            scoreDelta: 100,
+            finish: allDone,
+          });
+          setLocked(false);
+        }, 420);
+      } else {
+        setTimeout(() => {
+          void sendMpAction('sync-state', {
+            patch: { flippedIds: [], matchedIds },
+            rotateTurn: true,
+          });
+          setLocked(false);
+        }, 680);
+      }
+      return;
+    }
+
+    setLocalFlipped(nextPicked);
     if (nextPicked.length === 2) {
       setMoves((m) => m + 1);
       setLocked(true);
       const [aId, bId] = nextPicked;
-      const a = updated.find((c) => c.uid === aId)!;
-      const b = updated.find((c) => c.uid === bId)!;
-      if (a.key === b.key) {
+      const a = baseCards[aId];
+      const b = baseCards[bId];
+      if (a && b && a.key === b.key) {
         playSfx('correct', 0.85);
         setTimeout(() => {
-          setCards((prev) => {
-            const done = prev.map((c) => (c.uid === aId || c.uid === bId ? { ...c, matched: true } : c));
-            if (done.every((c) => c.matched)) {
-              const score = Math.max(100, pairCount * 55 - moves * 10);
-              onFinish(score, `Semua ${pairCount} pasangan kartu Nusantara cocok dalam ${moves + 1} langkah!`, true);
-            }
-            return done;
-          });
-          setPicked([]);
+          const nextMatched = Array.from(new Set([...localMatched, aId, bId]));
+          setLocalMatched(nextMatched);
+          setLocalFlipped([]);
           setLocked(false);
+          if (nextMatched.length >= baseCards.length) {
+            const score = Math.max(100, pairCount * 55 - moves * 10);
+            onFinish(score, `Semua ${pairCount} pasangan kartu Nusantara cocok dalam ${moves + 1} langkah!`, true);
+          }
         }, 300);
       } else {
         setTimeout(() => {
-          setCards((prev) => prev.map((c) => (c.uid === aId || c.uid === bId ? { ...c, flipped: false } : c)));
-          setPicked([]);
+          setLocalFlipped([]);
           setLocked(false);
         }, 620);
       }
@@ -786,51 +828,82 @@ export function MemoryCardGame({ onFinish, sessionLength = 'medium' }: GameCompo
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">Langkah: {moves}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs font-extrabold">
+        {mpSession && activePlayer ? (
+          <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">
+            Giliran: {activePlayer.displayName} {isMyTurn ? '(Kamu!)' : ''}
+          </span>
+        ) : (
+          <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">Langkah: {moves}</span>
+        )}
         <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
-          Cocok: {cards.filter((c) => c.matched).length / 2} / {pairCount}
+          Cocok: {matchedIds.length / 2} / {pairCount}
         </span>
       </div>
       <div className="grid grid-cols-4 gap-2.5 max-w-md mx-auto">
-        {cards.map((c) => (
-          <button
-            key={c.uid}
-            onClick={() => handleFlip(c.uid)}
-            className={`aspect-square rounded-2xl border flex flex-col items-center justify-center transition touch-manipulation ${
-              c.flipped || c.matched
-                ? c.matched
-                  ? 'bg-[#FDF4DC] border-[#F2DC9B] scale-95'
-                  : 'bg-[#FFFDF9] border-[#24231F]/15'
-                : 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D] hover:bg-[#356654] shadow-sm'
-            }`}
-          >
-            {c.flipped || c.matched ? (
-              <>
-                <span className="text-2xl">{c.emoji}</span>
-                <span className="text-[10px] font-bold mt-0.5">{c.label}</span>
-              </>
-            ) : (
-              <span className="text-lg font-extrabold text-[#F4C66A]">✦</span>
-            )}
-          </button>
-        ))}
+        {baseCards.map((c) => {
+          const isMatched = matchedIds.includes(c.uid);
+          const isFlipped = flippedIds.includes(c.uid);
+          return (
+            <button
+              key={c.uid}
+              disabled={!isMyTurn}
+              onClick={() => handleFlip(c.uid)}
+              className={`aspect-square rounded-2xl border flex flex-col items-center justify-center transition touch-manipulation ${
+                isFlipped || isMatched
+                  ? isMatched
+                    ? 'bg-[#FDF4DC] border-[#F2DC9B] scale-95'
+                    : 'bg-[#FFFDF9] border-[#24231F]/15'
+                  : 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D] hover:bg-[#356654] shadow-sm'
+              }`}
+            >
+              {isFlipped || isMatched ? (
+                <>
+                  <span className="text-2xl">{c.emoji}</span>
+                  <span className="text-[10px] font-bold mt-0.5">{c.label}</span>
+                </>
+              ) : (
+                <span className="text-lg font-extrabold text-[#F4C66A]">✦</span>
+              )}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 // ============================================================================
-// 6. SUIT ONLINE — Suit Nusantara & Batu-Gunting-Kertas
+// 6. SUIT ONLINE — Synchronized Suit Nusantara & Batu-Gunting-Kertas
 // ============================================================================
-export function SuitOnlineGame({ onFinish, mpSession, sendMpAction, sessionLength = 'medium' }: GameComponentProps) {
+export function SuitOnlineGame({
+  onFinish,
+  mpSession,
+  sendMpAction,
+  currentUserId,
+  sessionLength = 'medium',
+}: GameComponentProps) {
   const maxRounds = mpSession ? mpSession.maxRounds : sessionLength === 'short' ? 3 : sessionLength === 'long' ? 9 : 5;
   const winsNeeded = Math.ceil(maxRounds / 2);
-  const [variant, setVariant] = useState<'nusantara' | 'klasik'>('nusantara');
+  const [localVariant, setLocalVariant] = useState<'nusantara' | 'klasik'>('nusantara');
   const [round, setRound] = useState(1);
   const [myWins, setMyWins] = useState(0);
   const [oppWins, setOppWins] = useState(0);
   const [lastLog, setLastLog] = useState<string>('Pilih jurusmu untuk ronde 1!');
+
+  const variant: 'nusantara' | 'klasik' =
+    mpSession && mpSession.state.variant === 'klasik'
+      ? 'klasik'
+      : mpSession
+      ? 'nusantara'
+      : localVariant;
+
+  const mpLocked = (mpSession?.state?.lockedUserIds as string[] | undefined) ?? [];
+  const iLocked = Boolean(mpSession && mpLocked.includes(currentUserId));
+  const lastOutcome = mpSession?.state?.lastOutcome as
+    | { moves: Record<string, string>; winnerId: string | null; round: number }
+    | null
+    | undefined;
 
   const moves =
     variant === 'nusantara'
@@ -845,10 +918,19 @@ export function SuitOnlineGame({ onFinish, mpSession, sendMpAction, sessionLengt
           { id: 'kertas', label: 'Kertas', emoji: '✋', beats: 'batu' },
         ];
 
+  const handleSetVariant = (v: 'nusantara' | 'klasik') => {
+    if (mpSession && sendMpAction) {
+      void sendMpAction('set-variant', { variant: v });
+    } else {
+      setLocalVariant(v);
+    }
+  };
+
   const handlePick = (moveId: string) => {
     if (mpSession && sendMpAction) {
+      if (iLocked) return;
       playSfx('pop', 0.75);
-      sendMpAction('pick-move', { move: moveId });
+      void sendMpAction('pick-move', { move: moveId });
       setLastLog(`Pilihan "${moveId}" dikunci! Menunggu pemain lain…`);
       return;
     }
@@ -881,11 +963,15 @@ export function SuitOnlineGame({ onFinish, mpSession, sendMpAction, sessionLengt
     }
   };
 
+  const winnerName = lastOutcome?.winnerId
+    ? mpSession?.players.find((p) => p.userId === lastOutcome.winnerId)?.displayName ?? 'Pemenang'
+    : null;
+
   return (
     <div className="space-y-5 text-center">
       <div className="flex flex-wrap justify-center gap-2">
         <button
-          onClick={() => setVariant('nusantara')}
+          onClick={() => handleSetVariant('nusantara')}
           className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
             variant === 'nusantara' ? 'bg-[#FDF4DC] border-[#D9962B]' : 'bg-white border-[#24231F]/15'
           }`}
@@ -893,7 +979,7 @@ export function SuitOnlineGame({ onFinish, mpSession, sendMpAction, sessionLengt
           Suit Nusantara (Gajah-Manusia-Semut)
         </button>
         <button
-          onClick={() => setVariant('klasik')}
+          onClick={() => handleSetVariant('klasik')}
           className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
             variant === 'klasik' ? 'bg-[#FDF4DC] border-[#D9962B]' : 'bg-white border-[#24231F]/15'
           }`}
@@ -905,17 +991,33 @@ export function SuitOnlineGame({ onFinish, mpSession, sendMpAction, sessionLengt
       <div className="inline-flex items-center gap-4 rounded-full bg-[#264A3D] text-[#FFFDF9] px-6 py-2.5 font-extrabold text-sm">
         <span>Ronde {mpSession ? mpSession.round : round}/{maxRounds}</span>
         <span>·</span>
-        <span>Skor: {myWins} — {oppWins}</span>
+        <span>
+          {mpSession ? `${mpLocked.length}/${mpSession.players.length} siap` : `Skor: ${myWins} — ${oppWins}`}
+        </span>
       </div>
 
-      <p className="text-sm font-bold text-[#C96B45]">{lastLog}</p>
+      {mpSession && lastOutcome ? (
+        <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-3 text-xs font-bold">
+          Ronde #{lastOutcome.round}:{' '}
+          {Object.entries(lastOutcome.moves)
+            .map(([uid, mv]) => {
+              const name = mpSession.players.find((p) => p.userId === uid)?.displayName ?? 'Pemain';
+              return `${name} (${mv})`;
+            })
+            .join(' vs ')}{' '}
+          — <span className="text-[#C96B45]">{winnerName ? `${winnerName} menang!` : 'Seri!'}</span>
+        </div>
+      ) : (
+        <p className="text-sm font-bold text-[#C96B45]">{lastLog}</p>
+      )}
 
       <div className="grid grid-cols-3 gap-3 max-w-lg mx-auto">
         {moves.map((m) => (
           <button
             key={m.id}
+            disabled={iLocked}
             onClick={() => handlePick(m.id)}
-            className="temu-card temu-card-interactive p-4 sm:p-5 flex flex-col items-center gap-2 touch-manipulation"
+            className="temu-card temu-card-interactive p-4 sm:p-5 flex flex-col items-center gap-2 touch-manipulation disabled:opacity-50"
           >
             <span className="text-4xl">{m.emoji}</span>
             <span className="text-xs font-bold">{m.label}</span>

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AuthoritativeGameEngine } from './gameEngine.ts';
 import { RateLimiter } from './rateLimiter.ts';
-import { createTemuServer } from './index.ts';
+import { createTemuServer, isLiveKitConfigured } from './index.ts';
 import { pickFreshDeck } from '../src/games/gameUtils.ts';
 
 async function runChecks() {
@@ -83,6 +83,56 @@ async function runChecks() {
   const secondWord = engine.getSecretForPlayer(impSession.sessionId, 'i1').word;
   assert.notEqual(firstWord, secondWord, 'MP Impostor replay must serve a different secret word');
 
+  // 3b. Verify Gambar & Tebak live stroke sync, guessing, scoring, and drawer rotation
+  const drawS = engine.createSession('gambar-dan-tebak', {
+    userId: 'd1',
+    displayName: 'Andi',
+    avatarSeed: 'andi',
+    avatarColor: '#C96B45',
+  });
+  engine.joinSession(drawS.code, { userId: 'd2', displayName: 'Budi', avatarSeed: 'budi', avatarColor: '#264A3D' });
+  const startedDraw = engine.startSession(drawS.sessionId, 'd1');
+  assert.equal(startedDraw.session?.turnUserId, 'd1', 'Player 1 starts as drawer');
+  const secretD1 = engine.getSecretForPlayer(drawS.sessionId, 'd1');
+  const secretD2 = engine.getSecretForPlayer(drawS.sessionId, 'd2');
+  assert.ok(secretD1.drawWord, 'Drawer must see secret drawWord');
+  assert.ok(secretD2.wordMask && !secretD2.drawWord, 'Guesser must only see wordMask');
+
+  engine.handleAction(drawS.sessionId, 'd1', {
+    type: 'stroke',
+    payload: { x1: 10, y1: 10, x2: 40, y2: 40, color: '#24231F', size: 5 },
+  });
+  const guessOk = engine.handleAction(drawS.sessionId, 'd2', {
+    type: 'guess',
+    payload: { text: String(secretD1.drawWord) },
+  });
+  assert.equal(guessOk.session?.state.allGuessed, true, 'All guessers guessed correctly');
+  const nextRound = engine.handleAction(drawS.sessionId, 'd1', { type: 'next-round' });
+  assert.equal(nextRound.session?.turnUserId, 'd2', 'Drawer role must rotate to player 2');
+  assert.equal((nextRound.session?.state.strokes as unknown[]).length, 0, 'Canvas strokes reset on new round');
+
+  // 3c. Verify deterministic seeded deck sync across two clients in the same room
+  const syncS = engine.createSession('tebak-emoji', {
+    userId: 'm1',
+    displayName: 'Ayu',
+    avatarSeed: 'ayu',
+    avatarColor: '#C96B45',
+  });
+  engine.joinSession(syncS.code, { userId: 'm2', displayName: 'Bima', avatarSeed: 'bima', avatarColor: '#264A3D' });
+  const startedSync = engine.startSession(syncS.sessionId, 'm1');
+  const seed = Number(startedSync.session?.state.seed);
+  assert.ok(seed > 0, 'Multiplayer session must have a shared deterministic seed');
+  const clientADeck = pickFreshDeck('tebak-emoji', samplePool, 6, seed);
+  const clientBDeck = pickFreshDeck('tebak-emoji', samplePool, 6, seed);
+  assert.deepEqual(clientADeck, clientBDeck, 'Both clients in same MP room must get identical seeded deck');
+
+  const afterAdvance = engine.handleAction(syncS.sessionId, 'm1', {
+    type: 'sync-state',
+    payload: { answer: 0, scoreDelta: 100, advanceStage: true },
+  });
+  assert.equal((afterAdvance.session?.state.shared as { stageIdx: number }).stageIdx, 1, 'Shared stage must advance');
+  assert.equal(afterAdvance.session?.turnUserId, 'm2', 'Turn must rotate on stage advance');
+
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
   const { httpServer } = createTemuServer({ moderationFilePath: tmpModerationFile });
@@ -92,6 +142,43 @@ async function runChecks() {
   const base = `http://127.0.0.1:${port}`;
 
   try {
+    // 4a. Zero dummy NPC rooms on fresh server start
+    const initialRooms = await fetch(`${base}/api/rooms?visibility=public`);
+    const initialRoomsData = (await initialRooms.json()) as { rooms: unknown[] };
+    assert.equal(initialRoomsData.rooms.length, 0, 'Fresh server must have 0 dummy NPC rooms');
+
+    // 4b. Real user registration, search, friend request, accept & invite flow
+    await fetch(`${base}/api/users/upsert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'real-1', username: 'pinguin', displayName: 'Pinguin', city: 'Bekasi', interests: ['Gaming'] }),
+    });
+    await fetch(`${base}/api/users/upsert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'real-2', username: 'elang', displayName: 'Elang Nusantara', city: 'Jogja', interests: ['Musik'] }),
+    });
+    const searchRes = await fetch(`${base}/api/users?q=elang`);
+    const searchData = (await searchRes.json()) as { users: { id: string }[] };
+    assert.equal(searchData.users.some((u) => u.id === 'real-2'), true, 'Friend search must find registered user');
+
+    const reqRes = await fetch(`${base}/api/social/friend-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromUserId: 'real-1', toUserId: 'real-2' }),
+    });
+    assert.equal(reqRes.status, 201);
+    const social2 = (await (await fetch(`${base}/api/social/real-2`)).json()) as { friendRequests: { id: string }[] };
+    assert.equal(social2.friendRequests.length, 1, 'Receiver must see pending friend request');
+
+    const accRes = await fetch(`${base}/api/social/friend-respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: social2.friendRequests[0].id, userId: 'real-2', action: 'accept' }),
+    });
+    const accData = (await accRes.json()) as { friendIds: string[] };
+    assert.equal(accData.friendIds.includes('real-1'), true, 'Accepting request must connect both friends');
+
     const createRes = await fetch(`${base}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -127,14 +214,17 @@ async function runChecks() {
     });
     assert.equal(goodCode.status, 200);
 
-    // LiveKit token endpoint honestly reports setup required when env is unset
+    // LiveKit token endpoint honestly reports LiveKit configured state matching env
     const lkRes = await fetch(`${base}/api/livekit/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomId: room.id, roomCode: room.code, userId: 'host-1', displayName: 'Nadia' }),
     });
-    const lkData = (await lkRes.json()) as { configured: boolean };
-    assert.equal(lkData.configured, false, 'Must honestly report LiveKit setup required when credentials absent');
+    const lkData = (await lkRes.json()) as { configured: boolean; token?: string };
+    assert.equal(lkData.configured, isLiveKitConfigured(), 'Must report LiveKit configured status matching server env');
+    if (isLiveKitConfigured()) {
+      assert.ok(lkData.token, 'Must return signed LiveKit JWT when configured');
+    }
 
     // 5. Persistent Report + Admin Moderation + Global Ban Enforcement
     const repRes = await fetch(`${base}/api/reports`, {

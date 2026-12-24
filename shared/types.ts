@@ -312,6 +312,35 @@ export interface FriendRequestItem {
   createdAt: number;
 }
 
+export interface OnlineUserSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  city: string;
+  bio: string;
+  avatarSeed: string;
+  avatarColor: string;
+  interests: InterestTag[];
+  online: boolean;
+  activity?: 'online' | 'in-room' | 'playing';
+  activeGameId?: GameId | null;
+}
+
+export interface RoomOrGameInvite {
+  id: string;
+  kind: 'voice' | 'game';
+  fromUserId: string;
+  fromDisplayName: string;
+  fromAvatarSeed: string;
+  fromAvatarColor: string;
+  toUserId: string;
+  roomId?: string;
+  gameId?: GameId;
+  code: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface DirectMessage {
   id: string;
   fromUserId: string;
@@ -321,6 +350,11 @@ export interface DirectMessage {
     roomId: string;
     roomCode: string;
     roomName: string;
+  };
+  gameInvite?: {
+    gameId: GameId;
+    sessionCode: string;
+    gameTitle: string;
   };
   createdAt: number;
 }
@@ -374,4 +408,5 @@ export interface LivePresenceStats {
   onlineCount: number;
   inRoomsCount: number;
   playingCount: number;
+  onlineUsers?: OnlineUserSummary[];
 }
