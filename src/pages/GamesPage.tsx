@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { GAME_CATEGORIES, GAMES_CATALOG, getGameMeta } from '../../shared/gamesCatalog';
 import type { AuthoritativeGameSession, GameCategory, GameId, GameMeta, SessionLength } from '../../shared/types';
-import { SESSION_LENGTH_META } from '../games/gameUtils';
+import { SESSION_LENGTH_META, clearSoloGameProgress } from '../games/gameUtils';
 import { useTemu } from '../context/TemuContext';
 import { getSocket } from '../lib/realtime';
 import {
@@ -345,6 +345,7 @@ interface SavedArenaState {
   gameId: GameId;
   phase: 'start' | 'mp-lobby' | 'playing' | 'results';
   sessionLength: SessionLength;
+  soloSeed?: number;
 }
 
 function readSavedArena(gameId: GameId): SavedArenaState | null {
@@ -359,6 +360,7 @@ function readSavedArena(gameId: GameId): SavedArenaState | null {
         phase: parsed.phase,
         sessionLength:
           parsed.sessionLength === 'short' || parsed.sessionLength === 'long' ? parsed.sessionLength : 'medium',
+        soloSeed: typeof parsed.soloSeed === 'number' ? parsed.soloSeed : undefined,
       };
     }
   } catch {
@@ -373,6 +375,7 @@ function clearSavedArena() {
   } catch {
     // ignore
   }
+  clearSoloGameProgress();
 }
 
 // ============================================================================
@@ -398,6 +401,9 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     return 'start';
   });
   const [sessionLength, setSessionLength] = useState<SessionLength>(() => savedArena?.sessionLength ?? 'medium');
+  const [soloSeed, setSoloSeed] = useState<number>(
+    () => savedArena?.soloSeed ?? Math.floor(Math.random() * 2_000_000_000) + 1
+  );
   const [playKey, setPlayKey] = useState(1);
   const [finalScore, setFinalScore] = useState(0);
   const [finalSummary, setFinalSummary] = useState('');
@@ -421,19 +427,20 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     gameAudio.startBgm(defaultBgm.id);
   }, [defaultBgm.id]);
 
-  // Persist solo/MP phase & sessionLength so refreshing during gameplay keeps you inside the game!
+  // Persist solo/MP phase, sessionLength & soloSeed so refreshing during gameplay restores exact stage & score!
   useEffect(() => {
     try {
       const stateToSave: SavedArenaState = {
         gameId,
         phase: phase === 'results' ? 'start' : phase,
         sessionLength,
+        soloSeed,
       };
       sessionStorage.setItem(GAME_ARENA_STORAGE_KEY, JSON.stringify(stateToSave));
     } catch {
       // ignore
     }
-  }, [gameId, phase, sessionLength]);
+  }, [gameId, phase, sessionLength, soloSeed]);
 
   // Only update saved MP session code when a real session is active (never wipe it on initial null mount!)
   useEffect(() => {
@@ -606,6 +613,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
   const handleFinish = (score: number, summary: string, won = true) => {
     playSfx(won ? 'win' : 'drop', 0.9);
+    clearSoloGameProgress();
     if (mpSession) {
       sendMpAction('submit-score', { score, finish: true });
     }
@@ -618,11 +626,13 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
   const handleReplay = () => {
     playSfx('open', 0.8);
+    clearSoloGameProgress();
     if (mpSession && mpSession.hostId === currentUserId) {
       handleStartMp();
       return;
     }
     leaveMpIfAny();
+    setSoloSeed(Math.floor(Math.random() * 2_000_000_000) + 1);
     setPlayKey((k) => k + 1);
     setPhase('playing');
   };
@@ -637,6 +647,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     onFinish: handleFinish,
     onScoreUpdate: mpSession ? handleScoreUpdate : undefined,
     sessionLength,
+    soloSeed,
     mpSession,
     mpSecret,
     sendMpAction: mpSession ? sendMpAction : undefined,
@@ -830,7 +841,9 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
               <button
                 onClick={() => {
                   playSfx('win', 0.75);
+                  clearSoloGameProgress();
                   leaveMpIfAny();
+                  setSoloSeed(Math.floor(Math.random() * 2_000_000_000) + 1);
                   setPlayKey((k) => k + 1);
                   setPhase('playing');
                 }}

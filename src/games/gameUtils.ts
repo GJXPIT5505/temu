@@ -1,3 +1,4 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type { AuthoritativeGameSession, SessionLength } from '../../shared/types';
 
 // ============================================================================
@@ -8,6 +9,53 @@ import type { AuthoritativeGameSession, SessionLength } from '../../shared/types
 // ============================================================================
 
 const SHOE_STORAGE_KEY = 'temu_game_shoe_v2';
+const SOLO_PROGRESS_KEY = 'temu_solo_progress_v1';
+
+export function clearSoloGameProgress() {
+  try {
+    sessionStorage.removeItem(SOLO_PROGRESS_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function readSoloProgressMap(): Record<string, unknown> {
+  try {
+    const raw = sessionStorage.getItem(SOLO_PROGRESS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function useSoloGameState<T>(
+  key: string,
+  initialValue: T | (() => T),
+  enabled: boolean
+): [T, Dispatch<SetStateAction<T>>] {
+  const [val, setVal] = useState<T>(() => {
+    if (enabled) {
+      const map = readSoloProgressMap();
+      if (Object.prototype.hasOwnProperty.call(map, key)) {
+        return map[key] as T;
+      }
+    }
+    return typeof initialValue === 'function' ? (initialValue as () => T)() : initialValue;
+  });
+
+  useEffect(() => {
+    if (!enabled) return;
+    try {
+      const map = readSoloProgressMap();
+      map[key] = val;
+      sessionStorage.setItem(SOLO_PROGRESS_KEY, JSON.stringify(map));
+    } catch {
+      // ignore
+    }
+  }, [key, val, enabled]);
+
+  return [val, setVal];
+}
 
 interface ShoeState {
   remaining: number[];

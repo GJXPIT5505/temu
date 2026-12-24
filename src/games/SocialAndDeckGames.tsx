@@ -33,6 +33,7 @@ import {
   pickFreshDeck,
   shuffleArray,
   shuffleQuizOptions,
+  useSoloGameState,
 } from './gameUtils';
 
 // Helper to resolve active turn player in Multiplayer
@@ -42,16 +43,16 @@ function getActiveTurnPlayer(mpSession: GameComponentProps['mpSession'], turnIdx
 }
 
 // 1. TEBAK KATA — Synchronized Stage, Clues & Winner in MP
-function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
   const [deck] = useState(() => pickFreshDeck('tebak-kata', TEBAK_KATA_POOL, count, mpSeed));
 
-  const [localIdx, setLocalIdx] = useState(0);
-  const [localClueCount, setLocalClueCount] = useState(1);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('tebak-kata:idx', 0, !mpSession);
+  const [localClueCount, setLocalClueCount] = useSoloGameState<number>('tebak-kata:clue', 1, !mpSession);
   const [guess, setGuess] = useState('');
-  const [score, setScore] = useState(0);
+  const [score, setScore] = useSoloGameState<number>('tebak-kata:score', 0, !mpSession);
   const [msg, setMsg] = useState('');
 
   const shared = getSharedMpState(mpSession);
@@ -161,9 +162,9 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
 }
 
 // 2. SIAPA AKU? — Synchronized Clues, Options & Answers
-function SiapaAkuGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function SiapaAkuGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 3, medium: 6, long: 10 });
   const [deck] = useState(() =>
     pickFreshDeck('siapa-aku', SIAPA_AKU_POOL, count, mpSeed).map((card, i) => ({
@@ -171,9 +172,9 @@ function SiapaAkuGame({ onFinish, mpSession, sendMpAction, currentUserId, sessio
       options: shuffleArray(card.options, mpSeed !== undefined ? mpSeed + i * 19 : undefined),
     }))
   );
-  const [localIdx, setLocalIdx] = useState(0);
-  const [localRevealed, setLocalRevealed] = useState<number[]>([0]);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('siapa-aku:idx', 0, !mpSession);
+  const [localRevealed, setLocalRevealed] = useSoloGameState<number[]>('siapa-aku:rev', [0], !mpSession);
+  const [score, setScore] = useSoloGameState<number>('siapa-aku:score', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -286,17 +287,17 @@ function SiapaAkuGame({ onFinish, mpSession, sendMpAction, currentUserId, sessio
 }
 
 // 3. TRUTH OR DARE — Synchronized Rotating Turn & Shared Active Card
-function TruthOrDareGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TruthOrDareGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const targetCards = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
   const [truthPool] = useState(() => pickFreshDeck('tod-truth', TOD_POOL.truth, targetCards + 6, mpSeed));
   const [darePool] = useState(() => pickFreshDeck('tod-dare', TOD_POOL.dare, targetCards + 6, mpSeed));
 
-  const [localCard, setLocalCard] = useState<{ type: 'truth' | 'dare'; text: string } | null>(null);
-  const [localDrawIdx, setLocalDrawIdx] = useState(0);
-  const [localCompleted, setLocalCompleted] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localCard, setLocalCard] = useSoloGameState<{ type: 'truth' | 'dare'; text: string } | null>('tod:card', null, !mpSession);
+  const [localDrawIdx, setLocalDrawIdx] = useSoloGameState<number>('tod:draw', 0, !mpSession);
+  const [localCompleted, setLocalCompleted] = useSoloGameState<number>('tod:comp', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('tod:score', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const activePlayer = getActiveTurnPlayer(mpSession, shared.turnIdx);
@@ -402,14 +403,14 @@ function TruthOrDareGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
 }
 
 // 4. KATA TERLARANG — Rotating Explainer (only explainer sees the secret word + forbidden words!)
-function KataTerlarangGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function KataTerlarangGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const totalSec = effectiveLen === 'short' ? 35 : effectiveLen === 'long' ? 90 : 55;
   const mpTargetCards = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() => pickFreshDeck('kata-terlarang', TABOO_POOL, TABOO_POOL.length, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('taboo:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('taboo:score', 0, !mpSession);
   const [timeLeft, setTimeLeft] = useState(totalSec);
 
   const shared = getSharedMpState(mpSession);
@@ -505,9 +506,9 @@ function KataTerlarangGame({ onFinish, mpSession, sendMpAction, currentUserId, s
 }
 
 // 5. RANKING TEMAN — Synchronized Prompt & Live Group Rankings
-function RankingTemanGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function RankingTemanGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 3, medium: 5, long: 8 });
   const [deck] = useState(() =>
     pickFreshDeck('ranking-teman', RANKING_POOL, count, mpSeed).map((p, i) => ({
@@ -515,12 +516,12 @@ function RankingTemanGame({ onFinish, mpSession, sendMpAction, currentUserId, se
       items: shuffleArray(p.items, mpSeed !== undefined ? mpSeed + i * 31 : undefined),
     }))
   );
-  const [localIdx, setLocalIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('ranking:idx', 0, !mpSession);
   const shared = getSharedMpState(mpSession);
   const pIdx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
 
-  const [order, setOrder] = useState<string[]>(deck[0].items);
-  const [score, setScore] = useState(0);
+  const [order, setOrder] = useState<string[]>(deck[pIdx]?.items ?? deck[0].items);
+  const [score, setScore] = useSoloGameState<number>('ranking:score', 0, !mpSession);
 
   useEffect(() => {
     setOrder(deck[pIdx].items);
@@ -617,9 +618,9 @@ function RankingTemanGame({ onFinish, mpSession, sendMpAction, currentUserId, se
 }
 
 // 6. TEBAK EMOJI — Synchronized Questions, Shuffled Options & Group Progression
-function TebakEmojiGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakEmojiGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() =>
     pickFreshDeck('tebak-emoji', EMOJI_POOL, count, mpSeed).map((it, idx) => {
@@ -627,8 +628,8 @@ function TebakEmojiGame({ onFinish, mpSession, sendMpAction, currentUserId, sess
       return { emoji: it.emoji, options: shuf.options, ans: shuf.answerIndex };
     })
   );
-  const [localIdx, setLocalIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('emoji:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('emoji:score', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -701,13 +702,13 @@ function TebakEmojiGame({ onFinish, mpSession, sendMpAction, currentUserId, sess
 }
 
 // 7. WOULD YOU RATHER — Real Synchronized Group Poll Percentages!
-function WouldYouRatherGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function WouldYouRatherGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
   const [deck] = useState(() => pickFreshDeck('would-you-rather', WYR_POOL, count, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
-  const [localChosen, setLocalChosen] = useState<'a' | 'b' | null>(null);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('wyr:idx', 0, !mpSession);
+  const [localChosen, setLocalChosen] = useSoloGameState<'a' | 'b' | null>('wyr:chosen', null, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -788,9 +789,9 @@ function WouldYouRatherGame({ onFinish, mpSession, sendMpAction, currentUserId, 
 }
 
 // 8. TEBAK LAGU — Synchronized Melody & Group Answers
-function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 3, medium: 5, long: 8 });
   const [deck] = useState(() =>
     pickFreshDeck('tebak-lagu', SONG_POOL, count, mpSeed).map((s, i) => ({
@@ -798,8 +799,8 @@ function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
       options: shuffleArray(s.options, mpSeed !== undefined ? mpSeed + i * 23 : undefined),
     }))
   );
-  const [localIdx, setLocalIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('lagu:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('lagu:score', 0, !mpSession);
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
 
   const shared = getSharedMpState(mpSession);
@@ -893,15 +894,15 @@ function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
 }
 
 // 9. TEBAK GAMBAR — Synchronized Rebus Visual Race
-function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
   const [deck] = useState(() => pickFreshDeck('tebak-gambar', REBUS_POOL, count, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('rebus:idx', 0, !mpSession);
   const [input, setInput] = useState('');
-  const [localShowHint, setLocalShowHint] = useState(false);
-  const [score, setScore] = useState(0);
+  const [localShowHint, setLocalShowHint] = useSoloGameState<boolean>('rebus:hint', false, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('rebus:score', 0, !mpSession);
   const [err, setErr] = useState('');
 
   const shared = getSharedMpState(mpSession);
@@ -1007,14 +1008,17 @@ function CeritaBerantaiGame({
   currentUserId,
   currentUserName,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const maxLines = getStageCount(effectiveLen, { short: 4, medium: 7, long: 11 });
   const [starter] = useState(() => pickFreshDeck('cerita-berantai', STORY_STARTERS_POOL, 1, mpSeed)[0]);
-  const [localSentences, setLocalSentences] = useState<{ author: string; text: string }[]>([
-    { author: 'TEMU Narrator', text: starter },
-  ]);
+  const [localSentences, setLocalSentences] = useSoloGameState<{ author: string; text: string }[]>(
+    'cerita:lines',
+    [{ author: 'TEMU Narrator', text: starter }],
+    !mpSession
+  );
   const [draft, setDraft] = useState('');
 
   const shared = getSharedMpState(mpSession);
@@ -1088,16 +1092,16 @@ function CeritaBerantaiGame({
 }
 
 // 11. DEBAT RECEH — Synchronized Motion & Live PRO/KONTRA Group Arguments
-function DebatRecehGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function DebatRecehGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 2, medium: 4, long: 7 });
   const [deck] = useState(() => pickFreshDeck('debat-receh', DEBAT_POOL, count, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('debat:idx', 0, !mpSession);
   const [side, setSide] = useState<'pro' | 'kontra'>('pro');
   const [arg, setArg] = useState('');
-  const [localArgs, setLocalArgs] = useState<{ author?: string; side: string; text: string }[]>([]);
-  const [totalArgs, setTotalArgs] = useState(0);
+  const [localArgs, setLocalArgs] = useSoloGameState<{ author?: string; side: string; text: string }[]>('debat:args', [], !mpSession);
+  const [totalArgs, setTotalArgs] = useSoloGameState<number>('debat:total', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const mIdx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -1219,17 +1223,18 @@ function HotSeatGame({
   currentUserId,
   currentUserName,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const totalSec = effectiveLen === 'short' ? 40 : effectiveLen === 'long' ? 100 : 65;
   const mpTarget = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [baseQueue] = useState(() => pickFreshDeck('hot-seat', HOT_SEAT_POOL, HOT_SEAT_POOL.length, mpSeed));
   const [localQueue, setLocalQueue] = useState(baseQueue);
-  const [localIdx, setLocalIdx] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('hotseat:idx', 0, !mpSession);
   const [customQ, setCustomQ] = useState('');
   const [timeLeft, setTimeLeft] = useState(totalSec);
-  const [answered, setAnswered] = useState(0);
+  const [answered, setAnswered] = useSoloGameState<number>('hotseat:ans', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const seatPlayer = getActiveTurnPlayer(mpSession, shared.turnIdx);
@@ -1316,9 +1321,9 @@ function HotSeatGame({
 }
 
 // 13. TEBAK SUARA — Synchronized Field Recordings & Group Answers
-function TebakSuaraGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakSuaraGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() =>
     pickFreshDeck('tebak-suara-real', SFX_POOL, count, mpSeed).map((s, i) => ({
@@ -1326,8 +1331,8 @@ function TebakSuaraGame({ onFinish, mpSession, sendMpAction, currentUserId, sess
       options: shuffleArray(s.options, mpSeed !== undefined ? mpSeed + i * 29 : undefined),
     }))
   );
-  const [localIdx, setLocalIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('suara:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('suara:score', 0, !mpSession);
   const [isPlaying, setIsPlaying] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -1470,13 +1475,13 @@ function TebakSuaraGame({ onFinish, mpSession, sendMpAction, currentUserId, sess
 }
 
 // 14. SI PALING... — Synchronized Real-Player Group Voting (Zero Dummy NPCs!)
-function SiPalingGame({ onFinish, mpSession, sendMpAction, currentUserId, currentUserName, sessionLength = 'medium' }: GameComponentProps) {
+function SiPalingGame({ onFinish, mpSession, sendMpAction, currentUserId, currentUserName, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
   const [deck] = useState(() => pickFreshDeck('si-paling', SI_PALING_POOL, count, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
-  const [tally, setTally] = useState<Record<string, number>>({});
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('sipaling:idx', 0, !mpSession);
+  const [tally, setTally] = useSoloGameState<Record<string, number>>('sipaling:tally', {}, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -1555,13 +1560,13 @@ function SiPalingGame({ onFinish, mpSession, sendMpAction, currentUserId, curren
 }
 
 // 15. MISI RAHASIA — Unique Secret Mission Per Player in MP + Synchronized Rounds
-function MisiRahasiaGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function MisiRahasiaGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 1, medium: 3, long: 5 });
   const [deck] = useState(() => pickFreshDeck('misi-rahasia', MISSIONS_POOL, MISSIONS_POOL.length, mpSeed));
-  const [localIdx, setLocalIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('misi:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('misi:score', 0, !mpSession);
   const [open, setOpen] = useState(false);
 
   const shared = getSharedMpState(mpSession);
@@ -1643,19 +1648,19 @@ function MisiRahasiaGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
 }
 
 // 16. ANGKRINGAN DEEP TALK — Synchronized Active Mood & Card Across Room
-function AngkringanDeepTalkGame({ onFinish, mpSession, sendMpAction, sessionLength = 'medium' }: GameComponentProps) {
+function AngkringanDeepTalkGame({ onFinish, mpSession, sendMpAction, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const targetCards = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
-  const [localMood, setLocalMood] = useState<'Hangat' | 'Nostalgia' | 'Refleksi'>('Hangat');
+  const [localMood, setLocalMood] = useSoloGameState<'Hangat' | 'Nostalgia' | 'Refleksi'>('deeptalk:mood', 'Hangat', !mpSession);
   const [decks] = useState(() => ({
     Hangat: pickFreshDeck('deeptalk-hangat', DEEP_TALK_POOL.Hangat, Math.min(targetCards, DEEP_TALK_POOL.Hangat.length), mpSeed),
     Nostalgia: pickFreshDeck('deeptalk-nostalgia', DEEP_TALK_POOL.Nostalgia, Math.min(targetCards, DEEP_TALK_POOL.Nostalgia.length), mpSeed),
     Refleksi: pickFreshDeck('deeptalk-refleksi', DEEP_TALK_POOL.Refleksi, Math.min(targetCards, DEEP_TALK_POOL.Refleksi.length), mpSeed),
   }));
-  const [localIdx, setLocalIdx] = useState(0);
-  const [drawnCount, setDrawnCount] = useState(1);
-  const [saved, setSaved] = useState<string[]>([]);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('deeptalk:idx', 0, !mpSession);
+  const [drawnCount, setDrawnCount] = useSoloGameState<number>('deeptalk:drawn', 1, !mpSession);
+  const [saved, setSaved] = useSoloGameState<string[]>('deeptalk:saved', [], !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const mood = mpSession
@@ -1735,13 +1740,13 @@ function AngkringanDeepTalkGame({ onFinish, mpSession, sendMpAction, sessionLeng
 }
 
 // 17. KARAOKE ROOM — Synchronized Active Track, Lyrics Line & Group Claps
-function KaraokeRoomGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
-  const mpSeed = getMpSeed(mpSession);
+function KaraokeRoomGame({ onFinish, mpSession, sendMpAction, soloSeed }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const [tracks] = useState(() => pickFreshDeck('karaoke-room', KARAOKE_POOL, KARAOKE_POOL.length, mpSeed));
-  const [localTrackIdx, setLocalTrackIdx] = useState(0);
+  const [localTrackIdx, setLocalTrackIdx] = useSoloGameState<number>('karaoke:track', 0, !mpSession);
   const [lineIdx, setLineIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [localClaps, setLocalClaps] = useState(0);
+  const [localClaps, setLocalClaps] = useSoloGameState<number>('karaoke:claps', 0, !mpSession);
   const [customUrl, setCustomUrl] = useState<string | null>(null);
 
   const shared = getSharedMpState(mpSession);
@@ -1838,9 +1843,9 @@ function KaraokeRoomGame({ onFinish, mpSession, sendMpAction }: GameComponentPro
 }
 
 // 18. TEBAK DAERAH — Synchronized Clues, Options & Group Scoring
-function TebakDaerahGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium' }: GameComponentProps) {
+function TebakDaerahGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 11 });
   const [deck] = useState(() =>
     pickFreshDeck('tebak-daerah', DAERAH_POOL, count, mpSeed).map((d, i) => ({
@@ -1848,9 +1853,9 @@ function TebakDaerahGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
       options: shuffleArray(d.options, mpSeed !== undefined ? mpSeed + i * 37 : undefined),
     }))
   );
-  const [localIdx, setLocalIdx] = useState(0);
-  const [localTier, setLocalTier] = useState(1);
-  const [score, setScore] = useState(0);
+  const [localIdx, setLocalIdx] = useSoloGameState<number>('daerah:idx', 0, !mpSession);
+  const [localTier, setLocalTier] = useSoloGameState<number>('daerah:tier', 1, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('daerah:score', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
@@ -1947,12 +1952,12 @@ function TebakDaerahGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
 }
 
 // 19. VIRTUAL NONGKRONG — Synchronized Shared Table & Live Group Poll
-function VirtualNongkrongGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
-  const mpSeed = getMpSeed(mpSession);
-  const [localTableItems, setLocalTableItems] = useState<string[]>(['☕ Wedang Jahe']);
+function VirtualNongkrongGame({ onFinish, mpSession, sendMpAction, soloSeed }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
+  const [localTableItems, setLocalTableItems] = useSoloGameState<string[]>('nongkrong:table', ['☕ Wedang Jahe'], !mpSession);
   const [pollDeck] = useState(() => pickFreshDeck('nongkrong-poll', NONGKRONG_POLLS, NONGKRONG_POLLS.length, mpSeed));
-  const [localPollIdx, setLocalPollIdx] = useState(0);
-  const [localPollVotes, setLocalPollVotes] = useState({ a: 0, b: 0 });
+  const [localPollIdx, setLocalPollIdx] = useSoloGameState<number>('nongkrong:poll', 0, !mpSession);
+  const [localPollVotes, setLocalPollVotes] = useSoloGameState<{ a: number; b: number }>('nongkrong:votes', { a: 0, b: 0 }, !mpSession);
   const ambientRef = useRef<HTMLAudioElement | null>(null);
   const [activeAmbient, setActiveAmbient] = useState<string | null>(null);
   const menu = ['☕ Wedang Jahe', '🧋 Es Kopi Susu', '🍢 Sate Usus', '🍌 Pisang Bakar', '🍜 Indomie Telor', '🥟 Mendoan'];
@@ -2106,13 +2111,17 @@ function VirtualNongkrongGame({ onFinish, mpSession, sendMpAction }: GameCompone
 }
 
 // 20. BIKIN CERITA BARENG — Synchronized Interactive Story Branching Across Room
-function BikinCeritaBarengGame({ onFinish, mpSession, sendMpAction }: GameComponentProps) {
-  const mpSeed = getMpSeed(mpSession);
+function BikinCeritaBarengGame({ onFinish, mpSession, sendMpAction, soloSeed }: GameComponentProps) {
+  const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const [initialScenario] = useState(() => pickFreshDeck('bikin-cerita-bareng', STORY_SCENARIOS, 1, mpSeed)[0]);
   const defaultIdx = Math.max(0, STORY_SCENARIOS.findIndex((s) => s.title === initialScenario.title));
-  const [localScenarioIdx, setLocalScenarioIdx] = useState(defaultIdx);
-  const [localNodeIdx, setLocalNodeIdx] = useState(0);
-  const [localLog, setLocalLog] = useState<string[]>([STORY_SCENARIOS[defaultIdx].nodes[0].text]);
+  const [localScenarioIdx, setLocalScenarioIdx] = useSoloGameState<number>('bikin:sc', defaultIdx, !mpSession);
+  const [localNodeIdx, setLocalNodeIdx] = useSoloGameState<number>('bikin:node', 0, !mpSession);
+  const [localLog, setLocalLog] = useSoloGameState<string[]>(
+    'bikin:log',
+    [STORY_SCENARIOS[defaultIdx].nodes[0].text],
+    !mpSession
+  );
 
   const shared = getSharedMpState(mpSession);
   const scenarioIdx = mpSession ? Number(shared.data.scenarioIdx ?? defaultIdx) % STORY_SCENARIOS.length : localScenarioIdx;

@@ -3,7 +3,7 @@ import { Eye, EyeOff, Eraser, Send, CheckCircle2, Palette, RefreshCw } from 'luc
 import type { GameComponentProps } from './ArcadeGames';
 import { playTone, playSfx } from './soundSynth';
 import { DRAW_WORDS_ID, IMPOSTOR_PAIRS_ID, QUIZ_NUSANTARA_POOL } from './gameDecks';
-import { getMpSeed, getSharedMpState, getStageCount, pickFreshDeck, shuffleQuizOptions } from './gameUtils';
+import { getMpSeed, getSharedMpState, getStageCount, pickFreshDeck, shuffleQuizOptions, useSoloGameState } from './gameUtils';
 
 // ============================================================================
 // 1. IMPOSTOR NUSANTARA — Authoritative Multiplayer + Solo Practice Mode
@@ -16,14 +16,15 @@ export function ImpostorNusantaraGame({
   currentUserId,
   currentUserName,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const totalStages = getStageCount(sessionLength, { short: 1, medium: 2, long: 4 });
-  const [stageIdx, setStageIdx] = useState(0);
-  const [stageScore, setStageScore] = useState(0);
+  const [stageIdx, setStageIdx] = useSoloGameState<number>('impostor:idx', 0, !mpSession);
+  const [stageScore, setStageScore] = useSoloGameState<number>('impostor:score', 0, !mpSession);
   const [clueInput, setClueInput] = useState('');
   const [peekWord, setPeekWord] = useState(true);
 
-  const [pairDeck] = useState(() => pickFreshDeck('impostor-nusantara', IMPOSTOR_PAIRS_ID, totalStages));
+  const [pairDeck] = useState(() => pickFreshDeck('impostor-nusantara', IMPOSTOR_PAIRS_ID, totalStages, soloSeed));
   const localPair = pairDeck[stageIdx % pairDeck.length] ?? IMPOSTOR_PAIRS_ID[0];
   const [localImpostorIdx, setLocalImpostorIdx] = useState(() => Math.floor(Math.random() * 4));
   const [localPhase, setLocalPhase] = useState<'clues' | 'vote'>('clues');
@@ -274,9 +275,10 @@ export function GambarDanTebakGame({
   sendMpAction,
   currentUserId,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const soloRounds = getStageCount(sessionLength, { short: 3, medium: 5, long: 9 });
-  const [soloDeck] = useState(() => pickFreshDeck('gambar-dan-tebak', DRAW_WORDS_ID, soloRounds));
+  const [soloDeck] = useState(() => pickFreshDeck('gambar-dan-tebak', DRAW_WORDS_ID, soloRounds, soloSeed));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
@@ -284,8 +286,8 @@ export function GambarDanTebakGame({
   const [color, setColor] = useState('#24231F');
   const [size, setSize] = useState(5);
   const [guessInput, setGuessInput] = useState('');
-  const [soloIdx, setSoloIdx] = useState(0);
-  const [soloScore, setSoloScore] = useState(0);
+  const [soloIdx, setSoloIdx] = useSoloGameState<number>('gambar:idx', 0, !mpSession);
+  const [soloScore, setSoloScore] = useSoloGameState<number>('gambar:score', 0, !mpSession);
   const [feedback, setFeedback] = useState('');
 
   const mpState = (mpSession?.state ?? {}) as {
@@ -582,16 +584,17 @@ export function QuizNusantaraGame({
   sendMpAction,
   currentUserId,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const totalQuestions = getStageCount(sessionLength, { short: 5, medium: 8, long: 14 });
   const [deck] = useState(() =>
-    pickFreshDeck('quiz-nusantara', QUIZ_NUSANTARA_POOL, totalQuestions).map((item) => {
-      const shuf = shuffleQuizOptions(item.options, item.answer);
+    pickFreshDeck('quiz-nusantara', QUIZ_NUSANTARA_POOL, totalQuestions, soloSeed).map((item, i) => {
+      const shuf = shuffleQuizOptions(item.options, item.answer, soloSeed !== undefined ? soloSeed + i * 13 : undefined);
       return { q: item.q, options: shuf.options, answer: shuf.answerIndex, fact: item.fact };
     })
   );
-  const [idx, setIdx] = useState(0);
-  const [score, setScore] = useState(0);
+  const [idx, setIdx] = useSoloGameState<number>('quiz:idx', 0, !mpSession);
+  const [score, setScore] = useSoloGameState<number>('quiz:score', 0, !mpSession);
   const [timeLeft, setTimeLeft] = useState(18);
   const [picked, setPicked] = useState<number | null>(null);
   const [mpPicked, setMpPicked] = useState<number | null>(null);
@@ -761,16 +764,17 @@ export function SambungKataGame({
   sendMpAction,
   currentUserId,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const seed = getMpSeed(mpSession) ?? soloSeed;
   const targetChain = getStageCount(effectiveLen, { short: 5, medium: 9, long: 15 });
-  const [starter] = useState(() => pickFreshDeck('sambung-kata', STARTER_WORDS, 1, mpSeed)[0]);
-  const [localChain, setLocalChain] = useState<string[]>([starter]);
+  const [starter] = useState(() => pickFreshDeck('sambung-kata', STARTER_WORDS, 1, seed)[0]);
+  const [localChain, setLocalChain] = useSoloGameState<string[]>('sambung:chain', [starter], !mpSession);
   const [input, setInput] = useState('');
   const [timeLeft, setTimeLeft] = useState(15);
   const [error, setError] = useState('');
-  const [score, setScore] = useState(0);
+  const [score, setScore] = useSoloGameState<number>('sambung:score', 0, !mpSession);
 
   const shared = getSharedMpState(mpSession);
   const chain = mpSession ? [starter, ...shared.entries.map((e) => e.text)] : localChain;

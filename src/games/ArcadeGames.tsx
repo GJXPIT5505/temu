@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AuthoritativeGameSession, SessionLength } from '../../shared/types';
 import { playSfx } from './soundSynth';
-import { getMpSeed, getSharedMpState, pickFreshDeck, shuffleArray } from './gameUtils';
+import { getMpSeed, getSharedMpState, pickFreshDeck, shuffleArray, useSoloGameState } from './gameUtils';
 
 export interface GameComponentProps {
   onFinish: (score: number, summary: string, won?: boolean) => void;
   onScoreUpdate?: (score: number) => void;
   sessionLength?: SessionLength;
+  soloSeed?: number;
   mpSession?: AuthoritativeGameSession | null;
   mpSecret?: Record<string, unknown>;
   sendMpAction?: (type: string, payload?: Record<string, unknown>) => Promise<void>;
@@ -730,21 +731,22 @@ export function MemoryCardGame({
   sendMpAction,
   currentUserId,
   sessionLength = 'medium',
+  soloSeed,
 }: GameComponentProps) {
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
-  const mpSeed = getMpSeed(mpSession);
+  const seed = getMpSeed(mpSession) ?? soloSeed;
   const pairCount = effectiveLen === 'short' ? 6 : effectiveLen === 'long' ? 10 : 8;
 
   const [baseCards] = useState(() => {
-    const selected = pickFreshDeck('memory-card', MEMORY_ICONS, pairCount, mpSeed);
+    const selected = pickFreshDeck('memory-card', MEMORY_ICONS, pairCount, seed);
     const doubled = [...selected, ...selected];
-    const shuffled = shuffleArray(doubled, mpSeed !== undefined ? mpSeed + 77 : undefined);
+    const shuffled = shuffleArray(doubled, seed !== undefined ? seed + 77 : undefined);
     return shuffled.map((c, idx) => ({ ...c, uid: idx }));
   });
 
   const [localFlipped, setLocalFlipped] = useState<number[]>([]);
-  const [localMatched, setLocalMatched] = useState<number[]>([]);
-  const [moves, setMoves] = useState(0);
+  const [localMatched, setLocalMatched] = useSoloGameState<number[]>('memory:matched', [], !mpSession);
+  const [moves, setMoves] = useSoloGameState<number>('memory:moves', 0, !mpSession);
   const [locked, setLocked] = useState(false);
 
   const shared = getSharedMpState(mpSession);
@@ -885,10 +887,10 @@ export function SuitOnlineGame({
 }: GameComponentProps) {
   const maxRounds = mpSession ? mpSession.maxRounds : sessionLength === 'short' ? 3 : sessionLength === 'long' ? 9 : 5;
   const winsNeeded = Math.ceil(maxRounds / 2);
-  const [localVariant, setLocalVariant] = useState<'nusantara' | 'klasik'>('nusantara');
-  const [round, setRound] = useState(1);
-  const [myWins, setMyWins] = useState(0);
-  const [oppWins, setOppWins] = useState(0);
+  const [localVariant, setLocalVariant] = useSoloGameState<'nusantara' | 'klasik'>('suit:var', 'nusantara', !mpSession);
+  const [round, setRound] = useSoloGameState<number>('suit:round', 1, !mpSession);
+  const [myWins, setMyWins] = useSoloGameState<number>('suit:my', 0, !mpSession);
+  const [oppWins, setOppWins] = useSoloGameState<number>('suit:opp', 0, !mpSession);
   const [lastLog, setLastLog] = useState<string>('Pilih jurusmu untuk ronde 1!');
 
   const variant: 'nusantara' | 'klasik' =
