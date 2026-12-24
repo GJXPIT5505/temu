@@ -103,7 +103,12 @@ export class AuthoritativeGameEngine {
     const now = Date.now();
     let removed = 0;
     for (const [id, s] of this.sessions.entries()) {
-      if (now - s.lastActivityAt > maxIdleMs || s.pub.players.length === 0) {
+      const allDisconnected = s.pub.players.length > 0 && s.pub.players.every((p) => !p.connected);
+      const expired =
+        now - s.lastActivityAt > maxIdleMs ||
+        s.pub.players.length === 0 ||
+        (allDisconnected && now - s.lastActivityAt > 90_000);
+      if (expired) {
         this.codeToId.delete(s.pub.code);
         this.sessions.delete(id);
         removed++;
@@ -181,6 +186,17 @@ export class AuthoritativeGameEngine {
     });
 
     return { session: this.getSanitizedSession(id)! };
+  }
+
+  disconnectPlayer(sessionId: string, userId: string): AuthoritativeGameSession | null {
+    const internal = this.sessions.get(sessionId);
+    if (!internal) return null;
+    const p = internal.pub.players.find((x) => x.userId === userId);
+    if (p) {
+      p.connected = false;
+      internal.lastActivityAt = Date.now();
+    }
+    return this.getSanitizedSession(sessionId);
   }
 
   leaveSession(sessionId: string, userId: string): { session: AuthoritativeGameSession | null; deleted: boolean } {

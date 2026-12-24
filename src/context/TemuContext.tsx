@@ -81,6 +81,7 @@ interface TemuContextValue {
   activeGameId: GameId | null;
   pendingGameJoinCode: string | null;
   clearPendingGameJoinCode: () => void;
+  setActiveGameSessionCode: (code: string | null) => void;
   openGame: (gameId: GameId) => void;
   openGameWithCode: (gameId: GameId, code: string) => void;
   closeGame: () => void;
@@ -160,6 +161,32 @@ interface TemuContextValue {
 const STORAGE_KEY = 'temu_profile_v1';
 const LOCAL_PREFS_KEY = 'temu_local_social_prefs_v2';
 const PENDING_INVITE_KEY = 'temu_pending_invite_v1';
+const NAV_SESSION_KEY = 'temu_nav_session_v1';
+const VALID_ROUTES = new Set<AppRoute>(['landing', 'home', 'games', 'rooms', 'explore', 'friends', 'profile', 'admin']);
+
+interface SavedNavSession {
+  route: AppRoute;
+  activeRoomCode?: string | null;
+  activeGameId?: GameId | null;
+  activeGameSessionCode?: string | null;
+}
+
+function readSavedNavSession(): SavedNavSession | null {
+  try {
+    const raw = sessionStorage.getItem(NAV_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedNavSession>;
+    if (!parsed.route || !VALID_ROUTES.has(parsed.route)) return null;
+    return {
+      route: parsed.route,
+      activeRoomCode: parsed.activeRoomCode ?? null,
+      activeGameId: parsed.activeGameId ?? null,
+      activeGameSessionCode: parsed.activeGameSessionCode ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
 const LEGACY_DUMMY_IDS = new Set([
   'usr-nadia',
   'usr-bagas',
@@ -193,7 +220,6 @@ function readUrlInvite(): PendingInviteLink | null {
 const TemuContext = createContext<TemuContextValue | null>(null);
 
 export function TemuProvider({ children }: { children: React.ReactNode }) {
-  const [route, setRoute] = useState<AppRoute>('landing');
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -201,6 +227,19 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return null;
     }
+  });
+  const initialNavRef = useRef<SavedNavSession | null>(readSavedNavSession());
+  const [route, setRoute] = useState<AppRoute>(() => {
+    const hasUser = (() => {
+      try {
+        return Boolean(localStorage.getItem(STORAGE_KEY));
+      } catch {
+        return false;
+      }
+    })();
+    const saved = initialNavRef.current;
+    if (saved && saved.route !== 'landing') return saved.route;
+    return hasUser ? 'home' : 'landing';
   });
   const [authMode, setAuthMode] = useState<'supabase' | 'local'>(isSupabaseConfigured ? 'supabase' : 'local');
   const [serverOnline, setServerOnline] = useState(false);
@@ -231,10 +270,16 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   const voiceClientRef = useRef<TemuVoiceClient | null>(null);
   const activeRoomIdRef = useRef<string | null>(null);
 
-  // Games & Invite Link Auto-Join
-  const [activeGameId, setActiveGameId] = useState<GameId | null>(null);
-  const [pendingGameJoinCode, setPendingGameJoinCode] = useState<string | null>(null);
+  // Games & Invite Link Auto-Join (restores active game & MP session on browser refresh!)
+  const [activeGameId, setActiveGameId] = useState<GameId | null>(() => initialNavRef.current?.activeGameId ?? null);
+  const [activeGameSessionCode, setActiveGameSessionCode] = useState<string | null>(
+    () => initialNavRef.current?.activeGameSessionCode ?? null
+  );
+  const [pendingGameJoinCode, setPendingGameJoinCode] = useState<string | null>(
+    () => initialNavRef.current?.activeGameSessionCode ?? null
+  );
   const [pendingInvite, setPendingInvite] = useState<PendingInviteLink | null>(() => readUrlInvite());
+  const restoredRoomOnceRef = useRef(false);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [reportTarget, setReportTarget] = useState<{ userId: string; displayName: string; roomId?: string } | null>(
@@ -287,6 +332,21 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
   }, [localSocialPrefs]);
+
+  // Persist current route, active room code & active game across browser refreshes
+  useEffect(() => {
+    try {
+      const payload: SavedNavSession = {
+        route,
+        activeRoomCode: activeRoomCode ?? null,
+        activeGameId,
+        activeGameSessionCode,
+      };
+      sessionStorage.setItem(NAV_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+  }, [route, activeRoomCode, activeGameId, activeGameSessionCode]);
 
   // Persist pending invite across OAuth redirects
   useEffect(() => {
@@ -806,7 +866,29 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   const closeGame = useCallback(() => {
     setActiveGameId(null);
     setPendingGameJoinCode(null);
+    setActiveGameSessionCode(null);
   }, []);
+
+  // Auto-restore Voice Room on browser refresh (stays in room without kicking user out!)
+  useEffect(() => {
+    if (restoredRoomOnceRef.current || !user || pendingInvite) return;
+    const savedRoomCode = initialNavRef.current?.activeRoomCode;
+    if (!savedRoomCode) {
+      restoredRoomOnceRef.current = true;
+      return;
+    }
+    restoredRoomOnceRef.current = true;
+    const savedRoute = initialNavRef.current?.route ?? 'rooms';
+    joinRoomByCodeApi(savedRoomCode, user.id)
+      .then((room) => {
+        openVoiceRoom(room, room.code);
+        // Preserve the exact page the user was on (e.g. inside a game while in Voice Room!)
+        if (savedRoute !== 'rooms') setRoute(savedRoute);
+      })
+      .catch(() => {
+        // Room no longer exists; leave user safely on their restored route
+      });
+  }, [user, pendingInvite, openVoiceRoom]);
 
   // Process URL invite links (?room=CODE or ?game=ID&code=CODE) immediately if logged in, or prompt auth
   useEffect(() => {
@@ -917,9 +999,15 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     if (supabase) await supabase.auth.signOut().catch(() => {});
+    try {
+      sessionStorage.removeItem(NAV_SESSION_KEY);
+    } catch {
+      // ignore
+    }
     disconnectVoiceSession();
     setActiveGameId(null);
     setPendingGameJoinCode(null);
+    setActiveGameSessionCode(null);
     setUser(null);
     setRoute('landing');
   }, [disconnectVoiceSession]);
@@ -928,8 +1016,14 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     if (supabase) await supabase.auth.signOut().catch(() => {});
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LOCAL_PREFS_KEY);
+    try {
+      sessionStorage.removeItem(NAV_SESSION_KEY);
+    } catch {
+      // ignore
+    }
     disconnectVoiceSession();
     setActiveGameId(null);
+    setActiveGameSessionCode(null);
     setUser(null);
     setRoute('landing');
   }, [disconnectVoiceSession]);
@@ -1206,6 +1300,7 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         activeGameId,
         pendingGameJoinCode,
         clearPendingGameJoinCode: () => setPendingGameJoinCode(null),
+        setActiveGameSessionCode,
         openGame,
         openGameWithCode,
         closeGame,

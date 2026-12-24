@@ -90,6 +90,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
   // In-memory Voice Rooms, Real Users Directory & Social Graph (zero dummy NPCs)
   const rooms = new Map<string, VoiceRoom>();
   const roomMessages = new Map<string, RoomMessage[]>();
+  const pendingLeaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const socketPresence = new Map<
     string,
     { inRoom: boolean; playing: boolean; gameId: GameId | null; userId: string | null }
@@ -963,6 +964,13 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
         socket.leave(`voice:${joinedRoomId}`);
       }
 
+      const pendingKey = `${room.id}:${user.userId}`;
+      const pendingTimer = pendingLeaveTimers.get(pendingKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingLeaveTimers.delete(pendingKey);
+      }
+
       if (existing) {
         existing.socketId = socket.id;
         existing.listenOnly = Boolean(listenOnly);
@@ -1001,6 +1009,12 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
 
     socket.on('room:leave', () => {
       if (!joinedRoomId || !currentUserId) return;
+      const key = `${joinedRoomId}:${currentUserId}`;
+      const pendingTimer = pendingLeaveTimers.get(key);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingLeaveTimers.delete(key);
+      }
       handleLeaveVoiceRoom(joinedRoomId, currentUserId, socket.id);
       socket.leave(`voice:${joinedRoomId}`);
       joinedRoomId = null;
@@ -1219,11 +1233,22 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       socketPresence.delete(socket.id);
       broadcastPresence();
       if (joinedRoomId && currentUserId) {
-        handleLeaveVoiceRoom(joinedRoomId, currentUserId, socket.id);
+        const rid = joinedRoomId;
+        const uid = currentUserId;
+        const sid = socket.id;
+        const key = `${rid}:${uid}`;
+        const prevTimer = pendingLeaveTimers.get(key);
+        if (prevTimer) clearTimeout(prevTimer);
+        // 12s grace period so browser refresh keeps user in their Voice Room
+        const timer = setTimeout(() => {
+          pendingLeaveTimers.delete(key);
+          handleLeaveVoiceRoom(rid, uid, sid);
+        }, 12_000);
+        pendingLeaveTimers.set(key, timer);
       }
       if (joinedGameSessionId && currentUserId) {
-        const res = gameEngine.leaveSession(joinedGameSessionId, currentUserId);
-        if (res.session) io.to(`game:${joinedGameSessionId}`).emit('game:state', res.session);
+        const updated = gameEngine.disconnectPlayer(joinedGameSessionId, currentUserId);
+        if (updated) io.to(`game:${joinedGameSessionId}`).emit('game:state', updated);
       }
     });
   });

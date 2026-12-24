@@ -146,6 +146,7 @@ export class TemuHub extends DurableObject<Env> {
   private rooms = new Map<string, VoiceRoom>();
   private roomMessages = new Map<string, RoomMessage[]>();
   private clients = new Map<WebSocket, ClientSession>();
+  private pendingLeaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private rateLimiter = new RateLimiter();
   private gameEngine = new AuthoritativeGameEngine();
 
@@ -778,11 +779,22 @@ export class TemuHub extends DurableObject<Env> {
 
       const cleanup = () => {
         if (session.joinedRoomId && session.userId) {
-          this.handleLeaveVoiceRoom(session.joinedRoomId, session.userId, session.socketId);
+          const rid = session.joinedRoomId;
+          const uid = session.userId;
+          const sid = session.socketId;
+          const key = `${rid}:${uid}`;
+          const prevTimer = this.pendingLeaveTimers.get(key);
+          if (prevTimer) clearTimeout(prevTimer);
+          // Grace period (12s) so browser refresh rejoins the same Voice Room seamlessly
+          const timer = setTimeout(() => {
+            this.pendingLeaveTimers.delete(key);
+            this.handleLeaveVoiceRoom(rid, uid, sid);
+          }, 12_000);
+          this.pendingLeaveTimers.set(key, timer);
         }
         if (session.joinedGameSessionId && session.userId) {
-          const res = this.gameEngine.leaveSession(session.joinedGameSessionId, session.userId);
-          if (res.session) this.broadcastGameSession(session.joinedGameSessionId, 'game:state', res.session);
+          const updated = this.gameEngine.disconnectPlayer(session.joinedGameSessionId, session.userId);
+          if (updated) this.broadcastGameSession(session.joinedGameSessionId, 'game:state', updated);
         }
         this.clients.delete(server);
         this.broadcastPresence();
@@ -1554,6 +1566,13 @@ export class TemuHub extends DurableObject<Env> {
         return reply({ error: `Room sudah penuh (${room.capacity}/${room.capacity} orang).` });
       }
 
+      const pendingKey = `${room.id}:${user.userId}`;
+      const pendingTimer = this.pendingLeaveTimers.get(pendingKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        this.pendingLeaveTimers.delete(pendingKey);
+      }
+
       if (existing) {
         existing.socketId = session.socketId;
         existing.listenOnly = listenOnly;
@@ -1587,6 +1606,12 @@ export class TemuHub extends DurableObject<Env> {
 
     if (event === 'room:leave') {
       if (session.joinedRoomId && session.userId) {
+        const key = `${session.joinedRoomId}:${session.userId}`;
+        const pendingTimer = this.pendingLeaveTimers.get(key);
+        if (pendingTimer) {
+          clearTimeout(pendingTimer);
+          this.pendingLeaveTimers.delete(key);
+        }
         this.handleLeaveVoiceRoom(session.joinedRoomId, session.userId, session.socketId);
         session.joinedRoomId = null;
         this.broadcastPresence();

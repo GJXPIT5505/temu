@@ -348,6 +348,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     recordGameResult,
     pendingGameJoinCode,
     clearPendingGameJoinCode,
+    setActiveGameSessionCode,
     activeRoom,
     broadcastGameToVoiceRoom,
   } = useTemu();
@@ -378,7 +379,12 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
     gameAudio.startBgm(defaultBgm.id);
   }, [defaultBgm.id]);
 
-  // Auto-join multiplayer room if user arrived via Invite Link (?game=X&code=Y) or Friend Invite
+  // Keep session code synced to sessionStorage so refreshing reconnects to the exact same MP game!
+  useEffect(() => {
+    setActiveGameSessionCode(mpSession?.code ?? null);
+  }, [mpSession?.code, setActiveGameSessionCode]);
+
+  // Auto-join multiplayer room if user arrived via Invite Link (?game=X&code=Y), Friend Invite, or Browser Refresh
   useEffect(() => {
     if (!pendingGameJoinCode) return;
     const code = pendingGameJoinCode;
@@ -397,15 +403,17 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
         },
       },
       (res: { session?: AuthoritativeGameSession; secret?: Record<string, unknown>; error?: string }) => {
-        if (res?.error) setMpError(res.error);
-        else if (res?.session) {
+        if (res?.error) {
+          setActiveGameSessionCode(null);
+          setMpError(res.error);
+        } else if (res?.session) {
           setMpSession(res.session);
           setMpSecret(res.secret ?? {});
           setPhase(res.session.status === 'playing' ? 'playing' : 'mp-lobby');
         }
       }
     );
-  }, [pendingGameJoinCode, clearPendingGameJoinCode, currentUserId, currentUserName, user?.avatarSeed, user?.avatarColor]);
+  }, [pendingGameJoinCode, clearPendingGameJoinCode, setActiveGameSessionCode, currentUserId, currentUserName, user?.avatarSeed, user?.avatarColor]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -439,6 +447,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
   }, [currentUserId, recordGameResult]);
 
   const leaveMpIfAny = () => {
+    setActiveGameSessionCode(null);
     if (mpSession) {
       getSocket().emit('game:leave', { sessionId: mpSession.sessionId });
       setMpSession(null);
