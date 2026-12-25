@@ -133,6 +133,27 @@ async function runChecks() {
   assert.equal((afterAdvance.session?.state.shared as { stageIdx: number }).stageIdx, 1, 'Shared stage must advance');
   assert.equal(afterAdvance.session?.turnUserId, 'm2', 'Turn must rotate on stage advance');
 
+  // 3d. Verify Kartu SATU (UNO-style) private hands, legal move/draw & turn progression
+  const unoS = engine.createSession('kartu-satu', {
+    userId: 'u1',
+    displayName: 'Budi',
+    avatarSeed: 'budi',
+    avatarColor: '#C96B45',
+  });
+  engine.joinSession(unoS.code, { userId: 'u2', displayName: 'Siti', avatarSeed: 'siti', avatarColor: '#264A3D' });
+  const startedUno = engine.startSession(unoS.sessionId, 'u1');
+  assert.equal(startedUno.session?.turnUserId, 'u1', 'Host starts first in Kartu SATU');
+  const hand1 = (engine.getSecretForPlayer(unoS.sessionId, 'u1').hand as { id: string }[]) ?? [];
+  const hand2 = (engine.getSecretForPlayer(unoS.sessionId, 'u2').hand as { id: string }[]) ?? [];
+  assert.equal(hand1.length, 7, 'Medium Kartu SATU deals 7 cards to player 1');
+  assert.equal(hand2.length, 7, 'Medium Kartu SATU deals 7 cards to player 2');
+  const wrongTurn = engine.handleAction(unoS.sessionId, 'u2', { type: 'draw-card' });
+  assert.ok(wrongTurn.error, 'Out-of-turn player cannot draw card');
+  const drawRes = engine.handleAction(unoS.sessionId, 'u1', { type: 'draw-card' });
+  assert.equal(drawRes.session?.turnUserId, 'u2', 'Drawing card must pass turn to player 2');
+  const hand1After = (engine.getSecretForPlayer(unoS.sessionId, 'u1').hand as { id: string }[]) ?? [];
+  assert.equal(hand1After.length, 8, 'Player 1 hand size must increase to 8 after drawing');
+
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
   const { httpServer } = createTemuServer({ moderationFilePath: tmpModerationFile });

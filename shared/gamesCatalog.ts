@@ -8,7 +8,27 @@ export const GAME_CATEGORIES: GameCategory[] = [
 ];
 
 export const GAMES_CATALOG: GameMeta[] = [
-  // ===================== PARTY GAMES (1-10) =====================
+  // ===================== PARTY GAMES (1-11) =====================
+  {
+    id: 'kartu-satu',
+    title: 'Kartu SATU',
+    category: 'Party Games',
+    tagline: 'Main kartu ala UNO! Cocokkan warna/angka, lempar +2 & +4, teriak SATU!',
+    description:
+      'Permainan kartu warna-warni klasik ala UNO bareng teman satu room atau lawan bot! Gunakan kartu Lewati, Balik Arah, +2, Ganti Warna, dan +4 — habiskan kartumu paling duluan dan jangan lupa teriak SATU!',
+    instructions: [
+      'Cocokkan kartu di tanganmu dengan warna atau angka/simbol kartu teratas di meja.',
+      'Kartu spesial: ⊘ Lewati giliran, ⇄ Balik arah, +2/+4 bikin lawan tarik kartu, ✦ Ganti warna.',
+      'Saat sisa 1 kartu, tekan tombol TERIAK SATU! sebelum ditangkap lawan (+2 penalti).',
+    ],
+    minPlayers: 1,
+    maxPlayers: 10,
+    durationLabel: '5-10 mnt',
+    accent: 'terracotta',
+    badge: 'Kartu · UNO',
+    supportsMultiplayer: true,
+    featured: true,
+  },
   {
     id: 'tebak-kata',
     title: 'Tebak Kata',

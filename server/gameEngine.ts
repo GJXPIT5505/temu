@@ -2,6 +2,63 @@ import crypto from 'node:crypto';
 import type { AuthoritativeGameSession, GameId, GamePlayerState, SessionLength } from '../shared/types.ts';
 import { DRAW_WORDS_ID, IMPOSTOR_PAIRS_ID, QUIZ_NUSANTARA_POOL } from '../src/games/gameDecks.ts';
 
+export type UnoColor = 'red' | 'yellow' | 'green' | 'blue' | 'wild';
+export type UnoValue =
+  | '0'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | 'skip'
+  | 'reverse'
+  | 'draw2'
+  | 'wild'
+  | 'wild4';
+
+export interface UnoCard {
+  id: string;
+  color: UnoColor;
+  value: UnoValue;
+}
+
+const UNO_COLORS: ('red' | 'yellow' | 'green' | 'blue')[] = ['red', 'yellow', 'green', 'blue'];
+
+function createUnoDeckServer(): UnoCard[] {
+  const deck: UnoCard[] = [];
+  let seq = 0;
+  for (const color of UNO_COLORS) {
+    deck.push({ id: `c${seq++}`, color, value: '0' });
+    const vals: UnoValue[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'skip', 'reverse', 'draw2'];
+    for (const value of vals) {
+      deck.push({ id: `c${seq++}`, color, value });
+      deck.push({ id: `c${seq++}`, color, value });
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    deck.push({ id: `c${seq++}`, color: 'wild', value: 'wild' });
+    deck.push({ id: `c${seq++}`, color: 'wild', value: 'wild4' });
+  }
+  return shuffleServer(deck);
+}
+
+function canPlayUnoCard(card: UnoCard, topCard: UnoCard, activeColor: 'red' | 'yellow' | 'green' | 'blue'): boolean {
+  if (card.color === 'wild') return true;
+  if (card.color === activeColor) return true;
+  if (card.value === topCard.value) return true;
+  return false;
+}
+
+function unoCardPoints(card: UnoCard): number {
+  if (card.color === 'wild') return 50;
+  if (card.value === 'skip' || card.value === 'reverse' || card.value === 'draw2') return 20;
+  return Number(card.value) || 0;
+}
+
 function shuffleServer<T>(items: readonly T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -154,6 +211,10 @@ export class AuthoritativeGameEngine {
         .map((ch) => (ch === ' ' ? '  ' : '_'))
         .join(' ');
       return { wordMask: mask };
+    }
+    if (internal.pub.gameId === 'kartu-satu') {
+      const hands = (internal.secrets.hands as Record<string, UnoCard[]>) ?? {};
+      return { hand: hands[userId] ?? [] };
     }
     return {};
   }
@@ -328,6 +389,39 @@ export class AuthoritativeGameEngine {
         variant: 'nusantara',
         lockedUserIds: [] as string[],
         lastOutcome: null,
+      };
+    } else if (gameId === 'kartu-satu') {
+      const deck = createUnoDeckServer();
+      const handSize = internal.pub.sessionLength === 'short' ? 5 : internal.pub.sessionLength === 'long' ? 9 : 7;
+      const hands: Record<string, UnoCard[]> = {};
+      const handCounts: Record<string, number> = {};
+      for (const p of internal.pub.players) {
+        hands[p.userId] = deck.splice(0, handSize);
+        handCounts[p.userId] = hands[p.userId].length;
+      }
+      // First discard card should be a regular numbered card
+      let firstIdx = deck.findIndex((c) => c.color !== 'wild' && /^[0-9]$/.test(c.value));
+      if (firstIdx < 0) firstIdx = 0;
+      const [firstCard] = deck.splice(firstIdx, 1);
+      const activeColor: 'red' | 'yellow' | 'green' | 'blue' =
+        firstCard.color === 'wild' ? UNO_COLORS[crypto.randomInt(0, 4)] : firstCard.color;
+      internal.secrets = {
+        hands,
+        drawPile: deck,
+        discardPile: [firstCard],
+      };
+      internal.pub.turnUserId = internal.pub.players[0].userId;
+      internal.pub.state = {
+        seed,
+        topCard: firstCard,
+        activeColor,
+        direction: 1 as 1 | -1,
+        turnIndex: 0,
+        drawCount: deck.length,
+        handCounts,
+        calledSatu: {} as Record<string, boolean>,
+        lastAction: `Kartu dibagikan! Giliran ${internal.pub.players[0].displayName}.`,
+        winnerId: null as string | null,
       };
     } else {
       internal.pub.turnUserId = internal.pub.players[0].userId;
@@ -630,6 +724,160 @@ export class AuthoritativeGameEngine {
           }
         }
         return { session: this.getSanitizedSession(sessionId)! };
+      }
+    }
+
+    // 5b. KARTU SATU (Authoritative UNO-style Card Game)
+    if (gameId === 'kartu-satu') {
+      const hands = internal.secrets.hands as Record<string, UnoCard[]>;
+      const drawPile = internal.secrets.drawPile as UnoCard[];
+      const discardPile = internal.secrets.discardPile as UnoCard[];
+      const st = internal.pub.state as {
+        topCard: UnoCard;
+        activeColor: 'red' | 'yellow' | 'green' | 'blue';
+        direction: 1 | -1;
+        turnIndex: number;
+        drawCount: number;
+        handCounts: Record<string, number>;
+        calledSatu: Record<string, boolean>;
+        lastAction: string;
+        winnerId: string | null;
+      };
+      const players = internal.pub.players;
+      const n = players.length;
+
+      const drawCardsFor = (targetUserId: string, count: number): UnoCard[] => {
+        const drawn: UnoCard[] = [];
+        for (let i = 0; i < count; i++) {
+          if (drawPile.length === 0 && discardPile.length > 1) {
+            const top = discardPile.pop()!;
+            const reshuffled = shuffleServer(discardPile.splice(0, discardPile.length));
+            drawPile.push(...reshuffled);
+            discardPile.push(top);
+          }
+          const card = drawPile.shift();
+          if (!card) break;
+          hands[targetUserId] = hands[targetUserId] ?? [];
+          hands[targetUserId].push(card);
+          drawn.push(card);
+        }
+        st.drawCount = drawPile.length;
+        st.handCounts[targetUserId] = (hands[targetUserId] ?? []).length;
+        if (st.handCounts[targetUserId] > 1) st.calledSatu[targetUserId] = false;
+        return drawn;
+      };
+
+      const nextIndex = (from: number, step: number, dir: 1 | -1) => ((from + step * dir) % n + n) % n;
+
+      if (action.type === 'call-satu') {
+        const myHand = hands[userId] ?? [];
+        if (myHand.length <= 2) {
+          st.calledSatu[userId] = true;
+          st.lastAction = `🔥 ${player.displayName} teriak SATU!`;
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (action.type === 'catch-satu') {
+        const targetId = String(action.payload?.targetUserId ?? '');
+        const targetPlayer = players.find((p) => p.userId === targetId);
+        const targetHand = hands[targetId] ?? [];
+        if (targetPlayer && targetId !== userId && targetHand.length === 1 && !st.calledSatu[targetId]) {
+          drawCardsFor(targetId, 2);
+          st.lastAction = `😱 ${player.displayName} menangkap ${targetPlayer.displayName} lupa teriak SATU! (+2 kartu)`;
+          return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (internal.pub.turnUserId !== userId) {
+        return { error: 'Bukan giliranmu saat ini.' };
+      }
+
+      if (action.type === 'draw-card') {
+        drawCardsFor(userId, 1);
+        const nxt = nextIndex(st.turnIndex, 1, st.direction);
+        st.turnIndex = nxt;
+        internal.pub.turnUserId = players[nxt].userId;
+        st.lastAction = `${player.displayName} menarik 1 kartu. Giliran ${players[nxt].displayName}.`;
+        return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
+      }
+
+      if (action.type === 'play-card') {
+        const cardId = String(action.payload?.cardId ?? '');
+        const myHand = hands[userId] ?? [];
+        const cardIdx = myHand.findIndex((c) => c.id === cardId);
+        if (cardIdx < 0) return { error: 'Kartu tidak ada di tanganmu.' };
+        const card = myHand[cardIdx];
+        if (!canPlayUnoCard(card, st.topCard, st.activeColor)) {
+          return { error: 'Kartu tidak cocok dengan warna atau angka/simbol di meja.' };
+        }
+
+        myHand.splice(cardIdx, 1);
+        discardPile.push(card);
+        st.topCard = card;
+        st.handCounts[userId] = myHand.length;
+
+        const chosen = String(action.payload?.chosenColor ?? '');
+        const validChosen: 'red' | 'yellow' | 'green' | 'blue' =
+          chosen === 'red' || chosen === 'yellow' || chosen === 'green' || chosen === 'blue'
+            ? chosen
+            : 'red';
+        st.activeColor = card.color === 'wild' ? validChosen : card.color;
+
+        if (myHand.length > 1) st.calledSatu[userId] = false;
+
+        // Check win!
+        if (myHand.length === 0) {
+          let oppPts = 0;
+          for (const p of players) {
+            if (p.userId !== userId) {
+              oppPts += (hands[p.userId] ?? []).reduce((acc, c) => acc + unoCardPoints(c), 0);
+            }
+          }
+          player.score += 300 + oppPts;
+          st.winnerId = userId;
+          st.lastAction = `🏆 ${player.displayName} menghabiskan semua kartu dan MENANG Kartu SATU!`;
+          internal.pub.status = 'results';
+          return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
+        }
+
+        let dir = st.direction;
+        let step = 1;
+        let effectMsg = '';
+
+        if (card.value === 'reverse') {
+          if (n === 2) {
+            step = 2; // 2-player Reverse acts like Skip
+            effectMsg = ' (Balik Arah — main lagi!)';
+          } else {
+            dir = (dir * -1) as 1 | -1;
+            effectMsg = ' (Arah dibalik!)';
+          }
+        } else if (card.value === 'skip') {
+          const skipped = players[nextIndex(st.turnIndex, 1, dir)];
+          step = 2;
+          effectMsg = ` (${skipped.displayName} dilewati!)`;
+        } else if (card.value === 'draw2') {
+          const victim = players[nextIndex(st.turnIndex, 1, dir)];
+          drawCardsFor(victim.userId, 2);
+          step = 2;
+          effectMsg = ` (${victim.displayName} tarik +2 kartu!)`;
+        } else if (card.value === 'wild4') {
+          const victim = players[nextIndex(st.turnIndex, 1, dir)];
+          drawCardsFor(victim.userId, 4);
+          step = 2;
+          effectMsg = ` (${victim.displayName} tarik +4 kartu!)`;
+        } else if (card.value === 'wild') {
+          effectMsg = ` (Ganti warna!)`;
+        }
+
+        st.direction = dir;
+        const nxt = nextIndex(st.turnIndex, step, dir);
+        st.turnIndex = nxt;
+        internal.pub.turnUserId = players[nxt].userId;
+        st.lastAction = `${player.displayName} main kartu${effectMsg} Giliran ${players[nxt].displayName}.`;
+        return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
       }
     }
 

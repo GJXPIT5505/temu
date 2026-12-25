@@ -257,7 +257,8 @@ export type GameId =
   | 'quiz-nusantara'
   | 'tebak-daerah'
   | 'virtual-nongkrong'
-  | 'bikin-cerita-bareng';
+  | 'bikin-cerita-bareng'
+  | 'kartu-satu';
 
 export interface GameMeta {
   id: GameId;

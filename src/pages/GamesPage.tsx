@@ -39,6 +39,7 @@ import {
   QuizNusantaraGame,
   SambungKataGame,
 } from '../games/PartyAndCanvasGames';
+import { KartuSatuGame } from '../games/KartuSatuGame';
 import { renderSocialOrDeckGame } from '../games/SocialAndDeckGames';
 import { GameIllustration } from '../components/GameIllustrations';
 import { InviteFriendsModal } from '../components/InviteFriendsModal';
@@ -76,6 +77,7 @@ const CARD_THEME: Record<
 };
 
 const POPULAR_RIBBONS: Partial<Record<GameId, { text: string; bg: string }>> = {
+  'kartu-satu': { text: 'BARU · KARTU UNO', bg: 'bg-[#DC3545]' },
   'impostor-nusantara': { text: '#1 TERPOPULER', bg: 'bg-[#C96B45]' },
   'gambar-dan-tebak': { text: '#2 TERPOPULER', bg: 'bg-[#264A3D]' },
   'tangkap-cilok': { text: '#3 TERPOPULER', bg: 'bg-[#D9962B]' },
@@ -677,6 +679,8 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
         return <QuizNusantaraGame key={playKey} {...gameProps} />;
       case 'sambung-kata':
         return <SambungKataGame key={playKey} {...gameProps} />;
+      case 'kartu-satu':
+        return <KartuSatuGame key={playKey} {...gameProps} />;
       default:
         return <React.Fragment key={playKey}>{renderSocialOrDeckGame(gameId, gameProps)}</React.Fragment>;
     }

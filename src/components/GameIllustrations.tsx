@@ -77,6 +77,38 @@ export const GameIllustration = React.memo(function GameIllustration({
 
   const renderArt = () => {
     switch (gameId) {
+      // 0. KARTU SATU — Fanned colorful UNO-style cards with cute face & +4 sparkle
+      case 'kartu-satu':
+        return (
+          <g>
+            <circle cx="80" cy="60" r="44" fill="#F4C66A" opacity="0.28" />
+            {/* Left Blue Card */}
+            <g transform="translate(26, 26) rotate(-18 22 32)">
+              <rect width="46" height="66" rx="10" fill="#2563EB" stroke="#24231F" strokeWidth="2.2" />
+              <rect x="4" y="4" width="38" height="58" rx="7" fill="none" stroke="#FFF7E8" strokeWidth="1.4" opacity="0.85" />
+              <text x="23" y="42" textAnchor="middle" fontSize="20" fontWeight="900" fill="#FFF7E8">+2</text>
+            </g>
+            {/* Right Green Card */}
+            <g transform="translate(88, 26) rotate(18 22 32)">
+              <rect width="46" height="66" rx="10" fill="#228B5B" stroke="#24231F" strokeWidth="2.2" />
+              <rect x="4" y="4" width="38" height="58" rx="7" fill="none" stroke="#FFF7E8" strokeWidth="1.4" opacity="0.85" />
+              <text x="23" y="42" textAnchor="middle" fontSize="20" fontWeight="900" fill="#FFF7E8">⇄</text>
+            </g>
+            {/* Center Hero Red Card */}
+            <g transform="translate(56, 18)">
+              <rect width="48" height="72" rx="11" fill="#DC3545" stroke="#24231F" strokeWidth="2.4" />
+              <ellipse cx="24" cy="36" rx="17" ry="25" transform="rotate(-18 24 36)" fill="#FFF7E8" opacity="0.94" />
+              <text x="24" y="34" textAnchor="middle" fontSize="14" fontWeight="900" fill="#DC3545">1</text>
+              <CuteFace cx={24} cy={47} scale={0.78} mood="wink" />
+            </g>
+            {/* Wild +4 mini badge */}
+            <g transform="translate(110, 14) rotate(8)">
+              <rect width="30" height="22" rx="7" fill="#24231F" stroke="#F4C66A" strokeWidth="1.6" />
+              <text x="15" y="15" textAnchor="middle" fontSize="11" fontWeight="900" fill="#F4C66A">+4</text>
+            </g>
+          </g>
+        );
+
       // 1. TEBAK KATA — Cute smiling speech bubble & tiny floating letter tiles
       case 'tebak-kata':
         return (
