@@ -32,8 +32,9 @@
     -webkit-tap-highlight-color: transparent;
     background-color: #FFF7E8;
     background-image:
-      radial-gradient(ellipse 80% 45% at 50% 0%, rgba(244, 198, 106, 0.14), transparent 70%),
-      radial-gradient(ellipse 60% 40% at 95% 30%, rgba(243, 199, 199, 0.15), transparent 65%);
+      radial-gradient(ellipse 85% 48% at 50% -5%, rgba(244, 198, 106, 0.24), transparent 70%),
+      radial-gradient(ellipse 65% 42% at 96% 24%, rgba(243, 199, 199, 0.2), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 4% 72%, rgba(38, 74, 61, 0.08), transparent 65%);
   }
 
   button,
@@ -58,7 +59,150 @@
   font-family: "Instrument Serif", Georgia, serif;
 }
 
-/* Whisper-quiet tactile paper texture instead of noisy patterns */
+/* ============================================================================
+   LUXURY 3D AMBIENT STAGE & SCULPTED PORCELAIN / GOLD MATERIAL SYSTEM
+   ============================================================================ */
+
+.temu-ambient-3d {
+  --px: 0px;
+  --py: 0px;
+}
+
+.temu-orb-3d {
+  position: absolute;
+  border-radius: 9999px;
+  transform: translate3d(var(--px), var(--py), 0);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  opacity: 0.58;
+}
+
+.temu-orb-gold {
+  background: radial-gradient(
+    circle at 30% 26%,
+    rgba(255, 253, 245, 0.95) 0%,
+    rgba(244, 198, 106, 0.55) 36%,
+    rgba(217, 150, 43, 0.16) 72%,
+    transparent 100%
+  );
+  box-shadow:
+    inset -12px -16px 32px rgba(180, 114, 24, 0.14),
+    inset 10px 10px 24px rgba(255, 255, 255, 0.7),
+    0 24px 60px -20px rgba(217, 150, 43, 0.28);
+  animation: orbDriftA 11s ease-in-out infinite;
+}
+
+.temu-orb-emerald {
+  background: radial-gradient(
+    circle at 32% 28%,
+    rgba(235, 250, 242, 0.9) 0%,
+    rgba(53, 102, 84, 0.32) 45%,
+    rgba(38, 74, 61, 0.1) 76%,
+    transparent 100%
+  );
+  box-shadow:
+    inset -10px -14px 28px rgba(24, 52, 42, 0.14),
+    inset 8px 8px 20px rgba(255, 255, 255, 0.65),
+    0 24px 54px -20px rgba(38, 74, 61, 0.22);
+  animation: orbDriftB 13s ease-in-out infinite;
+}
+
+.temu-orb-terracotta {
+  background: radial-gradient(
+    circle at 28% 28%,
+    rgba(255, 245, 239, 0.92) 0%,
+    rgba(201, 107, 69, 0.32) 45%,
+    rgba(177, 88, 53, 0.1) 76%,
+    transparent 100%
+  );
+  box-shadow:
+    inset -8px -12px 24px rgba(154, 66, 34, 0.15),
+    inset 8px 8px 20px rgba(255, 255, 255, 0.68),
+    0 20px 46px -18px rgba(201, 107, 69, 0.25);
+  animation: orbDriftB 15s ease-in-out infinite reverse;
+}
+
+.temu-orb-pearl {
+  background: radial-gradient(
+    circle at 34% 26%,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(243, 199, 199, 0.45) 48%,
+    rgba(217, 150, 43, 0.1) 80%,
+    transparent 100%
+  );
+  box-shadow:
+    inset -8px -10px 22px rgba(160, 110, 110, 0.12),
+    inset 8px 8px 20px rgba(255, 255, 255, 0.8),
+    0 18px 42px -18px rgba(199, 93, 119, 0.2);
+  animation: orbDriftA 14s ease-in-out infinite reverse;
+}
+
+.temu-3d-floor-grid {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  bottom: -18%;
+  height: 44vh;
+  background-image:
+    linear-gradient(rgba(38, 74, 61, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(38, 74, 61, 0.045) 1px, transparent 1px);
+  background-size: 46px 46px;
+  transform: perspective(680px) rotateX(68deg);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.42), transparent 82%);
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.42), transparent 82%);
+}
+
+@keyframes orbDriftA {
+  0%, 100% {
+    margin-top: 0px;
+  }
+  50% {
+    margin-top: -18px;
+  }
+}
+
+@keyframes orbDriftB {
+  0%, 100% {
+    margin-top: 0px;
+  }
+  50% {
+    margin-top: 16px;
+  }
+}
+
+/* Interactive 3D Pointer-Tilt Container with Moving Specular Sheen */
+.temu-tilt-3d {
+  --tilt-rx: 0deg;
+  --tilt-ry: 0deg;
+  --tilt-scale: 1;
+  --glare-x: 50%;
+  --glare-y: 25%;
+  --glare-o: 0;
+  position: relative;
+  transform-style: preserve-3d;
+  transform: perspective(1000px) rotateX(var(--tilt-rx)) rotateY(var(--tilt-ry)) scale3d(var(--tilt-scale), var(--tilt-scale), 1);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+  will-change: transform;
+}
+
+.temu-tilt-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 20;
+  opacity: var(--glare-o);
+  transition: opacity 0.28s ease;
+  background: radial-gradient(
+    circle 210px at var(--glare-x) var(--glare-y),
+    rgba(255, 253, 245, 0.85) 0%,
+    rgba(244, 198, 106, 0.24) 36%,
+    transparent 74%
+  );
+  mix-blend-mode: soft-light;
+}
+
+/* Whisper-quiet tactile paper texture */
 .bg-batik-subtle {
   background-color: #FFF7E8;
   background-image: radial-gradient(rgba(36, 35, 31, 0.032) 1px, transparent 1px);
@@ -68,18 +212,25 @@
 .bg-batik-forest {
   background-color: #264A3D;
   background-image:
-    radial-gradient(circle at 18% 20%, rgba(244, 198, 106, 0.14), transparent 45%),
-    radial-gradient(circle at 85% 80%, rgba(243, 199, 199, 0.1), transparent 45%);
+    radial-gradient(circle at 22% 16%, rgba(244, 198, 106, 0.22), transparent 46%),
+    radial-gradient(circle at 84% 82%, rgba(243, 199, 199, 0.14), transparent 48%),
+    linear-gradient(160deg, #2D5A4A 0%, #1F3F33 58%, #162E25 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 253, 245, 0.22),
+    inset 0 -4px 0 rgba(12, 27, 21, 0.45),
+    0 18px 36px -18px rgba(18, 38, 30, 0.55);
 }
 
-/* Warm handcrafted paper card — soft hairline border & diffused ambient shadow */
+/* Sculpted Luxury 3D Porcelain-Clay Card */
 .temu-card {
-  background: #FFFDF9;
-  border: 1px solid rgba(36, 35, 31, 0.08);
+  background: linear-gradient(175deg, #FFFFFF 0%, #FFFDF8 62%, #FCF5E8 100%);
+  border: 1px solid rgba(217, 178, 114, 0.28);
   border-radius: 1.5rem;
   box-shadow:
-    0 1px 2px rgba(58, 42, 24, 0.04),
-    0 14px 36px -20px rgba(58, 42, 24, 0.15);
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -3px 0 rgba(86, 61, 32, 0.075),
+    0 2px 4px rgba(58, 42, 24, 0.05),
+    0 18px 40px -20px rgba(58, 42, 24, 0.22);
 }
 
 .temu-card-interactive {
@@ -89,27 +240,47 @@
 }
 
 .temu-card-interactive:hover {
-  transform: translateY(-4px);
-  border-color: rgba(201, 107, 69, 0.28);
+  transform: translateY(-5px) scale(1.008);
+  border-color: rgba(201, 107, 69, 0.4);
   box-shadow:
-    0 4px 10px -4px rgba(58, 42, 24, 0.06),
-    0 24px 48px -22px rgba(58, 42, 24, 0.22);
+    inset 0 2px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -4px 0 rgba(180, 102, 58, 0.14),
+    0 8px 18px -6px rgba(58, 42, 24, 0.1),
+    0 28px 54px -22px rgba(58, 42, 24, 0.28);
 }
 
-/* Cozy scrapbook polaroid frame inspired by handmade journals */
+.temu-card-interactive:active {
+  transform: translateY(-1px) scale(0.992);
+}
+
+/* Luxury 3D Frosted Glass Header & Floating Dock */
+.temu-glass-3d {
+  background: linear-gradient(180deg, rgba(255, 253, 249, 0.92) 0%, rgba(255, 247, 232, 0.84) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 30px -18px rgba(58, 42, 24, 0.24);
+}
+
+/* Cozy 3D scrapbook polaroid frame */
 .temu-polaroid {
-  background: #FFFDF9;
-  border: 1px solid rgba(36, 35, 31, 0.08);
+  background: linear-gradient(175deg, #FFFFFF 0%, #FFFDF8 100%);
+  border: 1px solid rgba(217, 178, 114, 0.26);
   border-radius: 1.5rem;
   box-shadow:
-    0 2px 6px rgba(58, 42, 24, 0.05),
-    0 18px 40px -20px rgba(58, 42, 24, 0.18);
+    inset 0 2px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -3px 0 rgba(58, 42, 24, 0.08),
+    0 20px 44px -20px rgba(58, 42, 24, 0.24);
   transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease;
 }
 
 .temu-polaroid:hover {
-  transform: rotate(0deg) translateY(-4px) !important;
-  box-shadow: 0 24px 50px -20px rgba(58, 42, 24, 0.24);
+  transform: perspective(900px) rotate(0deg) translateY(-6px) rotateX(3deg) !important;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -4px 0 rgba(201, 107, 69, 0.14),
+    0 28px 58px -20px rgba(58, 42, 24, 0.3);
 }
 
 /* Soft washi tape strip accent */
@@ -120,10 +291,10 @@
   transform: translateX(-50%) rotate(-2deg);
   width: 68px;
   height: 20px;
-  background: rgba(244, 198, 106, 0.65);
+  background: rgba(244, 198, 106, 0.72);
   border-radius: 3px;
   backdrop-filter: blur(2px);
-  box-shadow: 0 1px 2px rgba(36, 35, 31, 0.06);
+  box-shadow: 0 2px 6px rgba(36, 35, 31, 0.1);
 }
 
 .temu-pill {
@@ -131,68 +302,386 @@
   border-radius: 9999px;
 }
 
-/* Soft organic tactile buttons — zero harsh cartoon outlines */
+/* ============================================================================
+   TACTILE 3D PUSH-BUTTONS (Real Extruded Lip + Glossy Top Light + Press Depth)
+   ============================================================================ */
+
 .temu-btn-primary {
-  background: #C96B45;
+  background: linear-gradient(180deg, #DC7E57 0%, #C96B45 56%, #B45530 100%);
   color: #FFFDF9;
-  border: 1px solid rgba(177, 88, 53, 0.35);
-  box-shadow: 0 10px 22px -12px rgba(201, 107, 69, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background-color 0.2s ease;
+  border: 1px solid rgba(154, 66, 34, 0.45);
+  box-shadow:
+    0 4px 0 #8F3E1E,
+    0 12px 24px -10px rgba(201, 107, 69, 0.68),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.38);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.16s ease;
 }
 
 .temu-btn-primary:hover:not(:disabled) {
-  background: #B85C37;
-  transform: translateY(-1.5px);
-  box-shadow: 0 14px 28px -12px rgba(201, 107, 69, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  filter: brightness(1.04);
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 0 #8F3E1E,
+    0 18px 30px -10px rgba(201, 107, 69, 0.76),
+    inset 0 2px 1px rgba(255, 255, 255, 0.44);
 }
 
 .temu-btn-primary:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: translateY(3px);
+  box-shadow:
+    0 1px 0 #8F3E1E,
+    0 5px 12px -6px rgba(201, 107, 69, 0.5),
+    inset 0 1px 1px rgba(255, 255, 255, 0.25);
 }
 
 .temu-btn-forest {
-  background: #264A3D;
+  background: linear-gradient(180deg, #326150 0%, #264A3D 58%, #1C382E 100%);
   color: #FFFDF9;
-  border: 1px solid rgba(38, 74, 61, 0.3);
-  box-shadow: 0 10px 22px -12px rgba(38, 74, 61, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background-color 0.2s ease;
+  border: 1px solid rgba(20, 44, 35, 0.5);
+  box-shadow:
+    0 4px 0 #142B22,
+    0 12px 24px -10px rgba(38, 74, 61, 0.6),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.28);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.16s ease;
 }
 
 .temu-btn-forest:hover:not(:disabled) {
-  background: #1E3C31;
-  transform: translateY(-1.5px);
-  box-shadow: 0 14px 26px -12px rgba(38, 74, 61, 0.65);
+  filter: brightness(1.06);
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 0 #142B22,
+    0 18px 30px -10px rgba(38, 74, 61, 0.7),
+    inset 0 2px 1px rgba(255, 255, 255, 0.34);
 }
 
 .temu-btn-forest:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: translateY(3px);
+  box-shadow:
+    0 1px 0 #142B22,
+    0 5px 12px -6px rgba(38, 74, 61, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 
 .temu-btn-secondary {
-  background: #FFFDF9;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFFDF8 62%, #F6ECDA 100%);
   color: #24231F;
-  border: 1px solid rgba(36, 35, 31, 0.13);
-  box-shadow: 0 4px 12px -6px rgba(58, 42, 24, 0.12);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease;
+  border: 1px solid rgba(36, 35, 31, 0.14);
+  box-shadow:
+    0 3px 0 rgba(58, 42, 24, 0.14),
+    0 8px 16px -8px rgba(58, 42, 24, 0.18),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, background 0.2s ease, border-color 0.2s ease;
 }
 
 .temu-btn-secondary:hover:not(:disabled) {
-  background: #FAF0DC;
-  border-color: rgba(36, 35, 31, 0.22);
-  transform: translateY(-1px);
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFF8EA 60%, #F2E2C4 100%);
+  border-color: rgba(201, 107, 69, 0.36);
+  transform: translateY(-2px);
+  box-shadow:
+    0 5px 0 rgba(58, 42, 24, 0.16),
+    0 14px 24px -10px rgba(58, 42, 24, 0.22),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
 }
 
 .temu-btn-secondary:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 rgba(58, 42, 24, 0.14),
+    0 3px 8px -4px rgba(58, 42, 24, 0.15);
+}
+
+/* ============================================================================
+   UNIVERSAL 3D LUXURY GAME STAGE (Upgrades ALL 31 Games Automatically!)
+   ============================================================================ */
+
+.temu-game-arena-3d {
+  position: relative;
+  background: linear-gradient(170deg, #FFFFFF 0%, #FFFDF7 54%, #FAF0DD 100%);
+  border: 1.5px solid rgba(217, 178, 114, 0.42);
+  border-radius: 2rem;
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.98),
+    inset 0 -6px 0 rgba(126, 92, 48, 0.1),
+    0 26px 60px -24px rgba(42, 28, 12, 0.32),
+    0 8px 20px -10px rgba(42, 28, 12, 0.16);
+  perspective: 1100px;
+}
+
+.temu-game-arena-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0 12% auto 12%;
+  height: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, rgba(244, 198, 106, 0.85), rgba(255, 255, 255, 0.95), rgba(244, 198, 106, 0.85), transparent);
+  pointer-events: none;
+}
+
+/* Sculpted 3D inner stage panels inside all 31 games (dark emerald/obsidian prompt boards, warm cards, etc.) */
+.temu-game-arena-3d .bg-\[\#264A3D\] {
+  background-image:
+    radial-gradient(circle at 20% 10%, rgba(244, 198, 106, 0.2), transparent 52%),
+    linear-gradient(165deg, #2F5E4D 0%, #24483B 58%, #183229 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 253, 245, 0.22),
+    inset 0 -4px 0 rgba(10, 24, 19, 0.48),
+    0 16px 32px -16px rgba(18, 38, 30, 0.55);
+}
+
+.temu-game-arena-3d .rounded-3xl.bg-\[\#24231F\] {
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(244, 198, 106, 0.22), transparent 60%),
+    linear-gradient(170deg, #35322C 0%, #24231F 60%, #141311 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 248, 224, 0.2),
+    inset 0 -4px 0 rgba(0, 0, 0, 0.55),
+    0 18px 34px -16px rgba(18, 16, 12, 0.65);
+}
+
+.temu-game-arena-3d .rounded-3xl.bg-\[\#FFF7E8\],
+.temu-game-arena-3d .rounded-2xl.bg-\[\#FFF7E8\],
+.temu-game-arena-3d .rounded-3xl.bg-\[\#FFFBEF\],
+.temu-game-arena-3d .rounded-2xl.bg-\[\#FFFBEF\],
+.temu-game-arena-3d .rounded-3xl.bg-\[\#FDF4DC\],
+.temu-game-arena-3d .rounded-2xl.bg-\[\#FDF4DC\] {
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -3px 0 rgba(138, 104, 52, 0.14),
+    0 12px 24px -14px rgba(58, 42, 24, 0.22);
+}
+
+/* Tactile 3D extruded choice tiles for ALL quiz, voting, deck & social games */
+.temu-game-arena-3d button.rounded-2xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack),
+.temu-game-arena-3d button.rounded-3xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack) {
+  box-shadow:
+    0 4px 0 rgba(58, 42, 24, 0.16),
+    0 10px 20px -10px rgba(58, 42, 24, 0.2),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.72);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, background-color 0.2s ease;
+}
+
+.temu-game-arena-3d button.rounded-2xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack):hover:not(:disabled),
+.temu-game-arena-3d button.rounded-3xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack):hover:not(:disabled) {
+  transform: perspective(700px) translateY(-2.5px) rotateX(2.5deg);
+  box-shadow:
+    0 6px 0 rgba(58, 42, 24, 0.18),
+    0 16px 28px -12px rgba(58, 42, 24, 0.28),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.88);
+}
+
+.temu-game-arena-3d button.rounded-2xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack):active:not(:disabled),
+.temu-game-arena-3d button.rounded-3xl:not(.temu-3d-buzzer):not(.temu-3d-flip-scene):not(.temu-3d-uno-card):not(.temu-3d-deck-stack):active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 rgba(58, 42, 24, 0.18),
+    0 4px 10px -6px rgba(58, 42, 24, 0.18);
+}
+
+/* Glossy 3D floating stage/score pills inside games */
+.temu-game-arena-3d span.rounded-full {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 3px 8px -4px rgba(36, 35, 31, 0.2);
+}
+
+/* Tactile 3D recessed input fields inside games */
+.temu-game-arena-3d input[type="text"],
+.temu-game-arena-3d input:not([type]),
+.temu-game-arena-3d textarea {
+  box-shadow:
+    inset 0 2px 5px rgba(58, 42, 24, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.95);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.temu-game-arena-3d input[type="text"]:focus,
+.temu-game-arena-3d input:not([type]):focus,
+.temu-game-arena-3d textarea:focus {
+  outline: none;
+  border-color: #C96B45;
+  box-shadow:
+    inset 0 2px 4px rgba(201, 107, 69, 0.1),
+    0 0 0 3px rgba(244, 198, 106, 0.35);
+}
+
+/* ============================================================================
+   TRUE 3D MEMORY CARD FLIP (rotateY 180deg with Physical Thickness)
+   ============================================================================ */
+
+.temu-3d-flip-scene {
+  perspective: 900px;
+}
+
+.temu-3d-flip-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.52s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.temu-3d-flip-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.temu-3d-flip-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 1.1rem;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.temu-3d-flip-back {
+  background: linear-gradient(155deg, #326452 0%, #234639 55%, #183228 100%);
+  border: 1.5px solid rgba(244, 198, 106, 0.45);
+  box-shadow:
+    0 5px 0 #132820,
+    0 12px 20px -10px rgba(18, 38, 30, 0.55),
+    inset 0 2px 1px rgba(255, 255, 255, 0.24);
+}
+
+.temu-3d-flip-front {
+  transform: rotateY(180deg);
+  background: linear-gradient(170deg, #FFFFFF 0%, #FFFDF7 62%, #F6EBD4 100%);
+  border: 1.5px solid rgba(217, 178, 114, 0.5);
+  box-shadow:
+    0 5px 0 rgba(168, 134, 80, 0.35),
+    0 14px 22px -10px rgba(58, 42, 24, 0.26),
+    inset 0 2px 1px rgba(255, 255, 255, 0.98);
+}
+
+.temu-3d-flip-front.is-matched {
+  background: linear-gradient(165deg, #FFFDF5 0%, #FDF0C7 62%, #F5D787 100%);
+  border-color: #D9962B;
+  box-shadow:
+    0 4px 0 #B67A19,
+    0 0 22px -4px rgba(244, 198, 106, 0.8),
+    inset 0 2px 2px rgba(255, 255, 255, 0.95);
+}
+
+/* ============================================================================
+   3D UNO LUXURY TABLETOP & STACKED DECK
+   ============================================================================ */
+
+.temu-3d-uno-table {
+  position: relative;
+  background:
+    radial-gradient(ellipse 75% 65% at 50% 42%, #316452 0%, #214538 58%, #142B22 100%);
+  border: 3px solid #D9B272;
+  box-shadow:
+    inset 0 2px 10px rgba(255, 245, 214, 0.25),
+    inset 0 -10px 26px rgba(8, 20, 15, 0.65),
+    0 8px 0 #8E6D3A,
+    0 26px 50px -18px rgba(18, 34, 26, 0.62);
+}
+
+.temu-3d-deck-stack {
+  box-shadow:
+    0 3px 0 #D9D0BE,
+    0 5px 0 #1C2A24,
+    0 8px 0 #C8BEA9,
+    0 10px 0 #16221D,
+    0 18px 28px -8px rgba(0, 0, 0, 0.58);
+}
+
+.temu-3d-uno-card {
+  box-shadow:
+    0 4px 0 rgba(20, 18, 15, 0.82),
+    0 14px 24px -10px rgba(20, 18, 15, 0.5),
+    inset 0 2px 2px rgba(255, 255, 255, 0.35);
+}
+
+.temu-3d-uno-card-playable:hover {
+  transform: translateY(-14px) rotateX(10deg) scale(1.06);
+  box-shadow:
+    0 10px 0 rgba(20, 18, 15, 0.72),
+    0 24px 36px -10px rgba(20, 18, 15, 0.55),
+    0 0 20px -2px rgba(244, 198, 106, 0.7),
+    inset 0 2px 2px rgba(255, 255, 255, 0.5);
+}
+
+/* ============================================================================
+   3D GLOSSY MARBLE & ARCADE BUZZER & GOLDEN TROPHY MEDALLION
+   ============================================================================ */
+
+.temu-3d-marble {
+  box-shadow:
+    inset -4px -5px 8px rgba(0, 0, 0, 0.35),
+    inset 4px 4px 7px rgba(255, 255, 255, 0.72),
+    0 6px 12px -2px rgba(20, 18, 15, 0.45);
+}
+
+.temu-3d-buzzer {
+  box-shadow:
+    0 12px 0 rgba(24, 22, 18, 0.42),
+    0 26px 46px -12px rgba(36, 35, 31, 0.48),
+    inset 0 6px 14px rgba(255, 255, 255, 0.38),
+    inset 0 -10px 18px rgba(0, 0, 0, 0.24);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.temu-3d-buzzer:active {
+  transform: translateY(9px) scale(0.985);
+  box-shadow:
+    0 3px 0 rgba(24, 22, 18, 0.45),
+    0 10px 20px -8px rgba(36, 35, 31, 0.4),
+    inset 0 4px 10px rgba(255, 255, 255, 0.25),
+    inset 0 -4px 10px rgba(0, 0, 0, 0.28);
+}
+
+.temu-3d-trophy-orb {
+  background: radial-gradient(circle at 30% 25%, #FFFDF5 0%, #F8D684 42%, #D9962B 88%, #A36812 100%);
+  box-shadow:
+    0 8px 0 #9D6312,
+    0 22px 42px -12px rgba(217, 150, 43, 0.65),
+    inset 0 4px 6px rgba(255, 255, 255, 0.85);
+  animation: trophyFloat3D 3.6s ease-in-out infinite;
+}
+
+@keyframes trophyFloat3D {
+  0%, 100% {
+    transform: perspective(600px) translateY(0px) rotateY(-8deg);
+  }
+  50% {
+    transform: perspective(600px) translateY(-8px) rotateY(8deg);
+  }
+}
+
+/* 3D Game Thumbnail Glossy Cartridge Bevel */
+.temu-3d-thumb {
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.82),
+    inset 0 -8px 16px rgba(58, 42, 24, 0.12),
+    0 6px 14px -8px rgba(58, 42, 24, 0.22);
+}
+
+.temu-3d-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.08) 34%,
+    transparent 52%,
+    rgba(36, 35, 31, 0.04) 100%
+  );
+  pointer-events: none;
 }
 
 /* Voice speaking ring animation */
 @keyframes voicePulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(201, 107, 69, 0.45), 0 0 0 0 rgba(244, 198, 106, 0.4);
+    box-shadow: 0 0 0 0 rgba(201, 107, 69, 0.5), 0 0 0 0 rgba(244, 198, 106, 0.45);
   }
   70% {
-    box-shadow: 0 0 0 9px rgba(201, 107, 69, 0), 0 0 0 16px rgba(244, 198, 106, 0);
+    box-shadow: 0 0 0 11px rgba(201, 107, 69, 0), 0 0 0 20px rgba(244, 198, 106, 0);
   }
   100% {
     box-shadow: 0 0 0 0 rgba(201, 107, 69, 0), 0 0 0 0 rgba(244, 198, 106, 0);
@@ -217,21 +706,26 @@
   animation: voiceBar 0.9s ease-in-out infinite;
 }
 
-/* Cute tactile sticker pill & puffy hover micro-interaction (Gen-Z Bento/Partiful vibe) */
+/* Cute tactile 3D sticker pill */
 .temu-sticker {
-  background: #FFFDF9;
-  border: 1.5px solid rgba(36, 35, 31, 0.1);
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFFBF2 100%);
+  border: 1.5px solid rgba(217, 178, 114, 0.35);
   border-radius: 9999px;
-  box-shadow: 0 6px 16px -8px rgba(58, 42, 24, 0.18), inset 0 2px 0 rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 3px 0 rgba(58, 42, 24, 0.1),
+    0 8px 18px -8px rgba(58, 42, 24, 0.2),
+    inset 0 2px 0 rgba(255, 255, 255, 0.95);
   transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease;
 }
 
 .temu-sticker:hover {
-  transform: translateY(-2px) scale(1.03);
-  box-shadow: 0 12px 24px -10px rgba(58, 42, 24, 0.24);
+  transform: translateY(-3px) scale(1.04);
+  box-shadow:
+    0 5px 0 rgba(58, 42, 24, 0.12),
+    0 16px 28px -10px rgba(58, 42, 24, 0.28);
 }
 
-/* Smooth infinite marquee ticker for Nusantara hangout vibes */
+/* Smooth infinite marquee ticker */
 @keyframes temuMarquee {
   0% {
     transform: translateX(0);
@@ -251,13 +745,13 @@
   animation-play-state: paused;
 }
 
-/* Gentle floating motion for cute mascot & stickers */
+/* Gentle 3D floating motion */
 @keyframes gentleFloat {
   0%, 100% {
-    transform: translateY(0px);
+    transform: translate3d(0, 0px, 0) rotate(-1deg);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translate3d(0, -8px, 0) rotate(1.5deg);
   }
 }
 
@@ -274,9 +768,9 @@
   background: #FFF7E8;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(201, 107, 69, 0.35);
+  background: rgba(201, 107, 69, 0.4);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(201, 107, 69, 0.65);
+  background: rgba(201, 107, 69, 0.72);
 }

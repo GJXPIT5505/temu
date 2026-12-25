@@ -643,12 +643,12 @@ function ActiveVoiceRoomView({
 
       {/* Main Split: Participants Stage + Text Chat */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Stage & Voice Controls */}
+        {/* 3D Luxury Stage & Voice Controls */}
         <div className="lg:col-span-8 space-y-4">
-          <div className="temu-card p-5">
+          <div className="temu-game-arena-3d p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#5C574D]">
-                Panggung Suara ({room.participants.length} / {room.capacity})
+                Panggung Suara 3D ({room.participants.length} / {room.capacity})
               </h2>
               {isHostOrCohost && (
                 <button
@@ -671,10 +671,10 @@ function ActiveVoiceRoomView({
                 return (
                   <div
                     key={p.userId}
-                    className={`relative rounded-2xl p-3.5 border-[1.5px] flex flex-col items-center text-center transition ${
+                    className={`relative rounded-2xl p-3.5 border-[1.5px] flex flex-col items-center text-center transition-all duration-200 ${
                       speaking
-                        ? 'bg-[#FFFDF5] border-[#C96B45] shadow-[0_6px_18px_-8px_rgba(201,107,69,0.45)]'
-                        : 'bg-[#FFF7E8]/70 border-[#24231F]/12'
+                        ? 'bg-gradient-to-b from-[#FFFFFF] to-[#FFF4DF] border-[#C96B45] -translate-y-1 shadow-[0_5px_0_rgba(201,107,69,0.28),0_16px_28px_-10px_rgba(201,107,69,0.45),inset_0_2px_1px_rgba(255,255,255,0.95)]'
+                        : 'bg-gradient-to-b from-[#FFFDF9] to-[#F9EFE0] border-[#D9B272]/35 shadow-[0_3px_0_rgba(138,104,52,0.12),inset_0_1.5px_1px_rgba(255,255,255,0.95)]'
                     }`}
                   >
                     {/* Role & Hand Badges */}

@@ -31,9 +31,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pendingReqCount = friendRequests.filter((r) => r.status === 'pending').length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FFF7E8] overflow-x-hidden pb-32 lg:pb-14">
-      {/* Serene floating top bar */}
-      <header className="sticky top-0 z-30 border-b border-[#24231F]/8 bg-[#FFF7E8]/92 backdrop-blur-md">
+    <div className="relative z-10 min-h-screen flex flex-col bg-transparent overflow-x-hidden pb-32 lg:pb-14">
+      {/* Luxury 3D Frosted Glass Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#D9B272]/30 temu-glass-3d">
         <div className="mx-auto max-w-6xl px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button onClick={() => setRoute(user ? 'home' : 'landing')} className="text-left focus:outline-none">
@@ -50,9 +50,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* Desktop & iPad Landscape Navigation */}
+          {/* Desktop & iPad Landscape 3D Sculpted Navigation Dock */}
           <nav
-            className="hidden lg:flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#24231F]/8 p-1 shadow-[0_4px_14px_-8px_rgba(58,42,24,0.12)]"
+            className="hidden lg:flex items-center gap-1 rounded-full bg-gradient-to-b from-[#FFFFFF] to-[#FAF1DF] border border-[#D9B272]/35 p-1 shadow-[inset_0_2px_1px_rgba(255,255,255,0.95),0_4px_0_rgba(138,104,52,0.12),0_12px_24px_-10px_rgba(58,42,24,0.22)]"
             aria-label="Navigasi utama TEMU"
           >
             {NAV_ITEMS.map((item) => {
@@ -62,10 +62,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   key={item.id}
                   onClick={() => setRoute(item.id)}
-                  className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition ${
+                  className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
                     active
-                      ? 'bg-[#264A3D] text-[#FFFDF9]'
-                      : 'text-[#6A6357] hover:text-[#24231F] hover:bg-[#FFF7E8]'
+                      ? 'bg-gradient-to-b from-[#336452] to-[#1D3A2F] text-[#FFFDF9] shadow-[0_3px_0_#13261F,inset_0_1px_1px_rgba(255,255,255,0.3)] -translate-y-0.5'
+                      : 'text-[#6A6357] hover:text-[#24231F] hover:bg-[#FFF7E8]/90'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -137,9 +137,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 sm:px-6 py-5 sm:py-8">{children}</main>
 
-      {/* Mobile & Tablet Portrait Bottom Navigation Bar with iOS/Android safe-area support */}
+      {/* Luxury Floating 3D Pill Bottom Navigation Bar (Mobile & Tablet Portrait) */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#24231F]/10 bg-[#FFFDF9]/96 backdrop-blur-md px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
+        className="lg:hidden fixed bottom-2 inset-x-2.5 z-40 rounded-[26px] border border-[#D9B272]/40 temu-glass-3d px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[inset_0_2px_1px_rgba(255,255,255,0.95),0_12px_30px_-8px_rgba(42,28,12,0.32)]"
         aria-label="Navigasi bawah mobile"
       >
         <div className="mx-auto max-w-xl grid grid-cols-6 gap-1">
@@ -150,8 +150,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 key={item.id}
                 onClick={() => setRoute(item.id)}
-                className={`relative flex flex-col items-center justify-center rounded-2xl py-1.5 text-[10px] font-semibold transition ${
-                  active ? 'bg-[#264A3D] text-[#FFFDF9]' : 'text-[#6A6357]'
+                className={`relative flex flex-col items-center justify-center rounded-2xl py-1.5 text-[10px] font-semibold transition-all ${
+                  active
+                    ? 'bg-gradient-to-b from-[#336452] to-[#1D3A2F] text-[#FFFDF9] shadow-[0_3px_0_#13261F,inset_0_1px_1px_rgba(255,255,255,0.3)] -translate-y-0.5'
+                    : 'text-[#6A6357]'
                 }`}
               >
                 <Icon className="h-4 w-4 mb-0.5" />

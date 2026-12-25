@@ -6,6 +6,7 @@ import { SafetyModals } from './components/SafetyModals';
 import { FloatingBgmPlayer } from './components/FloatingBgmPlayer';
 import { OnlineUsersModal } from './components/OnlineUsersModal';
 import { SaweriaLiveToast, SaweriaModal } from './components/SaweriaModal';
+import { Ambient3DScene } from './components/Ambient3DScene';
 import { LandingPage } from './pages/LandingPage';
 import { updatePageSeo } from './lib/seo';
 
@@ -41,7 +42,10 @@ function TemuRouter() {
   if (route === 'landing') {
     return (
       <>
-        <LandingPage />
+        <Ambient3DScene />
+        <div className="relative z-10">
+          <LandingPage />
+        </div>
         <FloatingBgmPlayer />
         <OnlineUsersModal />
         <SaweriaModal />
@@ -53,23 +57,26 @@ function TemuRouter() {
   }
 
   return (
-    <AppShell>
-      <Suspense fallback={<PageLoader />}>
-        {route === 'home' && <HomeDashboard />}
-        {route === 'games' && <GamesPage />}
-        {route === 'rooms' && <VoiceRoomsPage />}
-        {route === 'explore' && <ExplorePage />}
-        {route === 'friends' && <FriendsPage />}
-        {route === 'profile' && <ProfilePage />}
-        {route === 'admin' && <AdminModerationPage />}
-      </Suspense>
-      <FloatingBgmPlayer />
-      <OnlineUsersModal />
-      <SaweriaModal />
-      <SaweriaLiveToast />
-      <AuthModal />
-      <SafetyModals />
-    </AppShell>
+    <>
+      <Ambient3DScene />
+      <AppShell>
+        <Suspense fallback={<PageLoader />}>
+          {route === 'home' && <HomeDashboard />}
+          {route === 'games' && <GamesPage />}
+          {route === 'rooms' && <VoiceRoomsPage />}
+          {route === 'explore' && <ExplorePage />}
+          {route === 'friends' && <FriendsPage />}
+          {route === 'profile' && <ProfilePage />}
+          {route === 'admin' && <AdminModerationPage />}
+        </Suspense>
+        <FloatingBgmPlayer />
+        <OnlineUsersModal />
+        <SaweriaModal />
+        <SaweriaLiveToast />
+        <AuthModal />
+        <SafetyModals />
+      </AppShell>
+    </>
   );
 }
 

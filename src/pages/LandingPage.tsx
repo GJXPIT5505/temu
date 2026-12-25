@@ -20,6 +20,7 @@ import type { GameId } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
 import { HeroNusantaraIllustration, TemuAvatar, TemuLogo, VoiceWaveAnimation } from '../components/Illustrations';
 import { GameIllustration } from '../components/GameIllustrations';
+import { Tilt3D } from '../components/Tilt3D';
 import { formatCompactCount } from '../components/OnlineUsersModal';
 import { playSfx } from '../games/soundSynth';
 import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
@@ -136,9 +137,9 @@ export function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FFF7E8] text-[#24231F] overflow-x-hidden pb-20 lg:pb-0">
-      {/* Floating Gen-Z Editorial Header */}
-      <header className="sticky top-0 z-30 border-b border-[#24231F]/6 bg-[#FFF7E8]/90 backdrop-blur-md">
+    <div className="min-h-screen bg-transparent text-[#24231F] overflow-x-hidden pb-20 lg:pb-0">
+      {/* Luxury 3D Frosted Glass Header */}
+      <header className="sticky top-0 z-30 border-b border-[#D9B272]/30 temu-glass-3d">
         <div className="mx-auto max-w-6xl px-3 sm:px-8 h-14 sm:h-18 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <TemuLogo />
@@ -291,14 +292,16 @@ export function LandingPage() {
             </p>
           </div>
 
-          {/* Full-breath Gouache Hero Stage */}
+          {/* Full-breath 3D Interactive Gouache Hero Stage */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.2 }}
-            className="mt-10 sm:mt-14"
+            className="mt-10 sm:mt-14 mx-auto max-w-5xl"
           >
-            <HeroNusantaraIllustration />
+            <Tilt3D maxTilt={4} scale={1.008} glareOpacity={0.22} className="rounded-[2.2rem]">
+              <HeroNusantaraIllustration />
+            </Tilt3D>
           </motion.div>
         </section>
 
@@ -567,7 +570,7 @@ export function LandingPage() {
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
               <div className="max-w-xl">
                 <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#264A3D]">
-                  30 Game Interaktif Nusantara
+                  {GAMES_CATALOG.length} Game 3D Interaktif Nusantara
                 </span>
                 <h2 id="games-heading" className="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight">
                   Main bareng yang{' '}
@@ -578,7 +581,7 @@ export function LandingPage() {
                 onClick={() => setRoute('games')}
                 className="temu-btn-secondary rounded-full px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 self-start sm:self-auto"
               >
-                Buka semua 30 game <ArrowRight className="h-3.5 w-3.5" />
+                Buka semua {GAMES_CATALOG.length} game <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -586,12 +589,12 @@ export function LandingPage() {
               {featuredGames.map((game) => {
                 const frameCls =
                   game.accent === 'terracotta'
-                    ? 'bg-[#FFF5EF] border-[#F0C8B5] hover:border-[#C96B45]'
+                    ? 'bg-gradient-to-b from-[#FFF9F4] to-[#FDECE2] border-[#EBBCA6] hover:border-[#C96B45]'
                     : game.accent === 'forest'
-                    ? 'bg-[#F2F8F4] border-[#BBD9C6] hover:border-[#264A3D]'
+                    ? 'bg-gradient-to-b from-[#F6FCF8] to-[#E3F3E9] border-[#B4D6C1] hover:border-[#264A3D]'
                     : game.accent === 'yellow'
-                    ? 'bg-[#FFFBEF] border-[#F2DC9B] hover:border-[#D9A73D]'
-                    : 'bg-[#FFF4F6] border-[#F1C5CE] hover:border-[#C75D77]';
+                    ? 'bg-gradient-to-b from-[#FFFEF6] to-[#FBF1D0] border-[#EDD28A] hover:border-[#D9A73D]'
+                    : 'bg-gradient-to-b from-[#FFF9FA] to-[#FBE7EC] border-[#EDBDC8] hover:border-[#C75D77]';
                 const btnCls =
                   game.accent === 'terracotta'
                     ? 'bg-[#C96B45]'
@@ -601,8 +604,9 @@ export function LandingPage() {
                     ? 'bg-[#D9962B]'
                     : 'bg-[#C75D77]';
                 return (
-                  <article
+                  <Tilt3D
                     key={game.id}
+                    maxTilt={8}
                     onClick={() => {
                       playSfx('open', 0.85);
                       openGame(game.id);
@@ -610,7 +614,7 @@ export function LandingPage() {
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => e.key === 'Enter' && openGame(game.id)}
-                    className={`group rounded-[26px] border-2 p-3 flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_40px_-20px_rgba(58,42,24,0.26)] shadow-[0_8px_22px_-16px_rgba(58,42,24,0.14)] ${frameCls}`}
+                    className={`group rounded-[26px] border-2 p-3 flex flex-col justify-between cursor-pointer shadow-[inset_0_2px_1px_rgba(255,255,255,0.92),0_6px_0_rgba(58,42,24,0.1),0_20px_38px_-18px_rgba(58,42,24,0.26)] ${frameCls}`}
                   >
                     <div className="relative">
                       <GameIllustration gameId={game.id} accent={game.accent} />
@@ -637,13 +641,13 @@ export function LandingPage() {
                           </span>
                         </div>
                         <span
-                          className={`flex h-9 w-9 items-center justify-center rounded-full text-[#FFFDF9] shadow-sm transition-transform group-hover:scale-110 ${btnCls}`}
+                          className={`flex h-9 w-9 items-center justify-center rounded-full text-[#FFFDF9] shadow-[0_4px_0_rgba(0,0,0,0.22),inset_0_1.5px_1px_rgba(255,255,255,0.4)] transition-transform group-hover:scale-110 ${btnCls}`}
                         >
                           <Play className="h-4 w-4 fill-current ml-0.5" />
                         </span>
                       </div>
                     </div>
-                  </article>
+                  </Tilt3D>
                 );
               })}
             </div>

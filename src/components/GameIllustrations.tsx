@@ -593,9 +593,9 @@ export const GameIllustration = React.memo(function GameIllustration({
   return (
     <div
       style={{ background: bg }}
-      className={`relative w-full ${
+      className={`temu-3d-thumb relative w-full ${
         compact ? 'aspect-square rounded-xl' : 'aspect-[4/3] rounded-[18px]'
-      } overflow-hidden flex items-center justify-center border border-[#24231F]/6 transition-transform duration-300 group-hover:scale-[1.02] ${className}`}
+      } overflow-hidden flex items-center justify-center border border-[#FFFDF9]/80 transition-transform duration-300 group-hover:scale-[1.03] ${className}`}
     >
       {/* Soft sky/paper sheen & floating clouds/sparkles for rich mini-game thumbnail feel */}
       <svg

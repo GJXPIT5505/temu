@@ -42,6 +42,7 @@ import {
 import { KartuSatuGame } from '../games/KartuSatuGame';
 import { renderSocialOrDeckGame } from '../games/SocialAndDeckGames';
 import { GameIllustration } from '../components/GameIllustrations';
+import { Tilt3D } from '../components/Tilt3D';
 import { InviteFriendsModal } from '../components/InviteFriendsModal';
 import { gameAudio, getBgmForGame, playSfx } from '../games/soundSynth';
 
@@ -55,23 +56,23 @@ const CARD_THEME: Record<
   }
 > = {
   terracotta: {
-    frame: 'bg-[#FFF5EF] border-[#F0C8B5] hover:border-[#C96B45]',
-    playBtn: 'bg-[#C96B45] hover:bg-[#B25936] text-[#FFFDF9]',
+    frame: 'bg-gradient-to-b from-[#FFF9F5] to-[#FDECE2] border-[#EBBCA6] hover:border-[#C96B45]',
+    playBtn: 'bg-gradient-to-b from-[#DC7E57] to-[#B45530] text-[#FFFDF9] shadow-[0_3px_0_#8F3E1E,inset_0_1.5px_1px_rgba(255,255,255,0.4)]',
     tagBg: 'bg-[#C96B45] text-[#FFFDF9]',
   },
   yellow: {
-    frame: 'bg-[#FFFBEF] border-[#F2DC9B] hover:border-[#D9A73D]',
-    playBtn: 'bg-[#D9962B] hover:bg-[#BE7F1C] text-[#FFFDF9]',
+    frame: 'bg-gradient-to-b from-[#FFFEF6] to-[#FBF0CE] border-[#ECD084] hover:border-[#D9A73D]',
+    playBtn: 'bg-gradient-to-b from-[#EBB144] to-[#BD7F1B] text-[#FFFDF9] shadow-[0_3px_0_#926011,inset_0_1.5px_1px_rgba(255,255,255,0.4)]',
     tagBg: 'bg-[#D9962B] text-[#FFFDF9]',
   },
   forest: {
-    frame: 'bg-[#F2F8F4] border-[#BBD9C6] hover:border-[#264A3D]',
-    playBtn: 'bg-[#264A3D] hover:bg-[#1C3A2F] text-[#FFFDF9]',
+    frame: 'bg-gradient-to-b from-[#F6FCF8] to-[#E2F2E8] border-[#B2D5BF] hover:border-[#264A3D]',
+    playBtn: 'bg-gradient-to-b from-[#346553] to-[#1D3B30] text-[#FFFDF9] shadow-[0_3px_0_#132820,inset_0_1.5px_1px_rgba(255,255,255,0.35)]',
     tagBg: 'bg-[#264A3D] text-[#FFFDF9]',
   },
   pink: {
-    frame: 'bg-[#FFF4F6] border-[#F1C5CE] hover:border-[#C75D77]',
-    playBtn: 'bg-[#C75D77] hover:bg-[#AE4A63] text-[#FFFDF9]',
+    frame: 'bg-gradient-to-b from-[#FFF9FA] to-[#FAE5EA] border-[#ECBBC6] hover:border-[#C75D77]',
+    playBtn: 'bg-gradient-to-b from-[#DB748D] to-[#AC4760] text-[#FFFDF9] shadow-[0_3px_0_#833146,inset_0_1.5px_1px_rgba(255,255,255,0.4)]',
     tagBg: 'bg-[#C75D77] text-[#FFFDF9]',
   },
 };
@@ -278,29 +279,30 @@ export function GamesPage() {
             game.id === 'karaoke-room';
 
           return (
-            <div
+            <Tilt3D
               key={game.id}
+              maxTilt={9}
               onClick={() => handleLaunchGame(game.id)}
               onMouseEnter={() => playSfx('tick', 0.2)}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => e.key === 'Enter' && handleLaunchGame(game.id)}
-              className={`group relative rounded-[24px] border-2 p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_40px_-20px_rgba(58,42,24,0.28)] shadow-[0_8px_22px_-16px_rgba(58,42,24,0.16)] ${theme.frame}`}
+              className={`group relative rounded-[24px] border-2 p-2.5 flex flex-col justify-between cursor-pointer shadow-[inset_0_2px_1px_rgba(255,255,255,0.92),0_6px_0_rgba(58,42,24,0.09),0_18px_36px_-18px_rgba(58,42,24,0.25)] ${theme.frame}`}
             >
-              {/* Cute Game Scene Thumbnail */}
+              {/* Cute 3D Glossy Game Scene Thumbnail */}
               <div className="relative">
                 <GameIllustration gameId={game.id} accent={game.accent} />
 
                 {ribbon && (
                   <span
-                    className={`absolute top-2 left-2 rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold tracking-wide text-[#FFFDF9] shadow-sm ${ribbon.bg}`}
+                    className={`absolute top-2 left-2 rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold tracking-wide text-[#FFFDF9] shadow-[0_3px_8px_rgba(0,0,0,0.25)] ${ribbon.bg}`}
                   >
                     {ribbon.text}
                   </span>
                 )}
               </div>
 
-              {/* Clean Minimal Title + Bottom Metadata + Circular Play Button */}
+              {/* Clean Minimal Title + Bottom Metadata + 3D Circular Play Orb */}
               <div className="pt-3 pb-1 px-1 flex flex-col justify-between flex-1">
                 <h3 className="text-[15px] font-extrabold tracking-tight text-[#24231F] leading-snug line-clamp-1 group-hover:text-[#C96B45] transition">
                   {game.title}
@@ -326,14 +328,14 @@ export function GamesPage() {
                   </div>
 
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-sm transition-transform duration-200 group-hover:scale-110 ${theme.playBtn}`}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-110 ${theme.playBtn}`}
                     aria-label={`Mainkan ${game.title}`}
                   >
                     <Play className="h-4 w-4 fill-current ml-0.5" />
                   </span>
                 </div>
               </div>
-            </div>
+            </Tilt3D>
           );
         })}
       </div>
@@ -763,10 +765,12 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
       {/* START SCREEN & INSTRUCTIONS */}
       {phase === 'start' && (
-        <div className="temu-card p-4 sm:p-8 space-y-5 sm:space-y-6">
+        <div className="temu-game-arena-3d p-4 sm:p-8 space-y-5 sm:space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 items-center">
             <div className="md:col-span-5">
-              <GameIllustration gameId={meta.id} accent={meta.accent} />
+              <Tilt3D maxTilt={10} className="rounded-[20px]">
+                <GameIllustration gameId={meta.id} accent={meta.accent} />
+              </Tilt3D>
             </div>
             <div className="md:col-span-7">
               <div className="flex flex-wrap items-center gap-2">
@@ -956,12 +960,17 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
         </div>
       )}
 
-      {/* ACTIVE GAMEPLAY */}
+      {/* ACTIVE GAMEPLAY — Universal Luxury 3D Game Arena Pedestal */}
       {phase === 'playing' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className={`${mpSession ? 'lg:col-span-9' : 'lg:col-span-12'} temu-card p-5 sm:p-6`}>
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#24231F]/8">
-              <h2 className="text-lg font-extrabold">{meta.title}</h2>
+          <div className={`${mpSession ? 'lg:col-span-9' : 'lg:col-span-12'} temu-game-arena-3d p-4 sm:p-6`}>
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#D9B272]/25">
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight">{meta.title}</h2>
+                <span className="rounded-full bg-gradient-to-b from-[#FDF4DC] to-[#F4D993] border border-[#D9962B]/40 px-2.5 py-0.5 text-[10px] font-black text-[#8F5B0E]">
+                  3D ARENA
+                </span>
+              </div>
               <button
                 onClick={() => {
                   playSfx('click', 0.6);
@@ -977,30 +986,42 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
 
           {mpSession && (
             <div className="lg:col-span-3 temu-card p-4 space-y-3 h-fit">
-              <h3 className="text-xs font-bold uppercase text-[#264A3D]">Papan Skor Live</h3>
+              <h3 className="text-xs font-black uppercase tracking-wider text-[#264A3D] flex items-center gap-1.5">
+                <Crown className="h-3.5 w-3.5 text-[#D9962B]" /> Papan Skor 3D
+              </h3>
               {[...mpSession.players]
                 .sort((a, b) => b.score - a.score)
-                .map((p, i) => (
-                  <div
-                    key={p.userId}
-                    className="flex items-center justify-between rounded-xl bg-[#FFF7E8] border border-[#24231F]/8 px-3 py-2 text-xs"
-                  >
-                    <span className="font-semibold truncate">
-                      #{i + 1} {p.displayName}
-                    </span>
-                    <span className="font-bold text-[#C96B45]">{p.score}</span>
-                  </div>
-                ))}
+                .map((p, i) => {
+                  const medalCls =
+                    i === 0
+                      ? 'bg-gradient-to-r from-[#FFF8DC] to-[#F7DB8C] border-[#D9962B]/60 shadow-[0_3px_0_rgba(182,122,25,0.28)]'
+                      : i === 1
+                        ? 'bg-gradient-to-r from-[#FFFFFF] to-[#EAEAEA] border-[#A3A3A3]/45 shadow-[0_2px_0_rgba(100,100,100,0.18)]'
+                        : i === 2
+                          ? 'bg-gradient-to-r from-[#FFF5EC] to-[#F1D2B8] border-[#C96B45]/45 shadow-[0_2px_0_rgba(168,85,48,0.18)]'
+                          : 'bg-[#FFF7E8] border-[#24231F]/8';
+                  return (
+                    <div
+                      key={p.userId}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${medalCls}`}
+                    >
+                      <span className="font-bold truncate">
+                        #{i + 1} {p.displayName}
+                      </span>
+                      <span className="font-black text-[#C96B45]">{p.score}</span>
+                    </div>
+                  );
+                })}
             </div>
           )}
         </div>
       )}
 
-      {/* RESULTS SCREEN */}
+      {/* RESULTS SCREEN — 3D Floating Gold Trophy Medallion */}
       {phase === 'results' && (
-        <div className="temu-card p-8 text-center space-y-5">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#FDF4DC] border border-[#F2DC9B]">
-            <Trophy className="h-8 w-8 text-[#D9962B]" />
+        <div className="temu-game-arena-3d p-8 text-center space-y-5">
+          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl temu-3d-trophy-orb border-2 border-[#FFF8E1]">
+            <Trophy className="h-10 w-10 text-[#FFFDF9] drop-shadow-[0_3px_4px_rgba(120,70,8,0.5)]" />
           </div>
           <div>
             <span className="text-xs font-bold uppercase tracking-widest text-[#C96B45]">
@@ -1009,7 +1030,7 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
             <h2 className="mt-1 text-3xl font-extrabold">{meta.title}</h2>
             <p className="mt-2 text-sm text-[#6A6357] max-w-md mx-auto">{finalSummary}</p>
           </div>
-          <div className="inline-block rounded-full bg-[#264A3D] text-[#FFFDF9] px-8 py-3 text-xl font-extrabold">
+          <div className="inline-block rounded-full bg-gradient-to-b from-[#336452] to-[#1D3A2F] text-[#FFFDF9] px-8 py-3 text-xl font-extrabold shadow-[0_5px_0_#13261F,0_16px_30px_-10px_rgba(24,52,42,0.55),inset_0_2px_1px_rgba(255,255,255,0.28)]">
             Skor Akhir: {finalScore}
           </div>
           <div className="flex flex-wrap justify-center gap-3 pt-2">

@@ -469,18 +469,20 @@ export function GambarDanTebakGame({
         </div>
       )}
 
-      <canvas
-        ref={canvasRef}
-        width={640}
-        height={340}
-        onPointerDown={handleDown}
-        onPointerMove={handleMove}
-        onPointerUp={handleUp}
-        onPointerLeave={handleUp}
-        className={`w-full h-[300px] sm:h-[340px] rounded-3xl bg-white border-2 border-[#24231F] touch-none ${
-          isDrawer ? 'cursor-crosshair' : 'cursor-default'
-        }`}
-      />
+      <div className="rounded-[2rem] bg-gradient-to-b from-[#EBD5B0] via-[#D9BC8C] to-[#BA9660] p-2.5 sm:p-3 shadow-[0_8px_0_#8E6D3E,0_22px_40px_-14px_rgba(42,28,12,0.42),inset_0_2px_2px_rgba(255,250,238,0.85)]">
+        <canvas
+          ref={canvasRef}
+          width={640}
+          height={340}
+          onPointerDown={handleDown}
+          onPointerMove={handleMove}
+          onPointerUp={handleUp}
+          onPointerLeave={handleUp}
+          className={`w-full h-[300px] sm:h-[340px] rounded-[1.45rem] bg-[#FFFDF9] border border-[#24231F]/20 shadow-[inset_0_3px_10px_rgba(36,35,31,0.12)] touch-none ${
+            isDrawer ? 'cursor-crosshair' : 'cursor-default'
+          }`}
+        />
+      </div>
 
       {isDrawer ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -490,8 +492,8 @@ export function GambarDanTebakGame({
                 key={c}
                 onClick={() => setColor(c)}
                 style={{ backgroundColor: c }}
-                className={`h-7 w-7 rounded-full border-2 ${
-                  color === c ? 'border-[#F4C66A] scale-110' : 'border-[#24231F]'
+                className={`temu-3d-marble h-7 w-7 rounded-full border-2 transition-transform ${
+                  color === c ? 'border-[#F4C66A] scale-120' : 'border-[#FFFDF9] hover:scale-110'
                 }`}
                 aria-label={`Warna ${c}`}
               />

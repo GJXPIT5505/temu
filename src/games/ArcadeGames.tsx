@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AuthoritativeGameSession, SessionLength } from '../../shared/types';
 import { playSfx } from './soundSynth';
 import { getMpSeed, getSharedMpState, pickFreshDeck, shuffleArray, useSoloGameState } from './gameUtils';
+import { Tilt3D } from '../components/Tilt3D';
 
 export interface GameComponentProps {
   onFinish: (score: number, summary: string, won?: boolean) => void;
@@ -68,7 +69,9 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
     resize();
     window.addEventListener('resize', resize);
 
-    let items: FallingItem[] = [];
+    let items: (FallingItem & { spin: number; spinV: number })[] = [];
+    let particles: { x: number; y: number; vx: number; vy: number; life: number; color: string; r: number }[] = [];
+    let popups: { x: number; y: number; text: string; color: string; life: number }[] = [];
     let score = 0;
     let lives = maxLives;
     let combo = 0;
@@ -76,6 +79,9 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
     let spawnAcc = 0;
     let lastTs = performance.now();
     let lastSecShown = totalSec;
+    let bowlBounce = 0;
+    let prevBowlX = 0.5;
+    let shakeTimer = 0;
     let rafId = 0;
     const stageNames = [
       'Stage 1 · Gerobak Sore',
@@ -89,11 +95,20 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
       return { stage: idx + 1, stageName: stageNames[idx], speedMul: 1 + idx * 0.16, spawnEvery: Math.max(0.28, 0.44 - idx * 0.05) };
     };
 
-    const drawRoundRect = (x: number, y: number, w: number, h: number, r: number | number[]) => {
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, r);
-      ctx.fill();
-      ctx.stroke();
+    const spawnBurst = (nx: number, ny: number, color: string, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+        const spd = 60 + Math.random() * 140;
+        particles.push({
+          x: nx,
+          y: ny,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 40,
+          life: 0.55 + Math.random() * 0.25,
+          color,
+          r: 2.5 + Math.random() * 3.5,
+        });
+      }
     };
 
     const frame = (now: number) => {
@@ -104,6 +119,11 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
       // Keyboard movement smooth per dt
       if (keysRef.current.left) bowlXRef.current = Math.max(0.1, bowlXRef.current - 0.85 * dt);
       if (keysRef.current.right) bowlXRef.current = Math.min(0.9, bowlXRef.current + 0.85 * dt);
+
+      const bowlVel = (bowlXRef.current - prevBowlX) / Math.max(0.008, dt);
+      prevBowlX = bowlXRef.current;
+      bowlBounce = Math.max(0, bowlBounce - dt * 5);
+      shakeTimer = Math.max(0, shakeTimer - dt);
 
       remainingSec -= dt;
       const elapsed = totalSec - remainingSec;
@@ -128,22 +148,31 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
           r < 0.24 ? 'cabai' : r < 0.37 ? 'kacang' : r < 0.64 ? 'tahu' : 'cilok';
         items.push({
           x: 0.1 + Math.random() * 0.8,
-          y: -0.05,
+          y: -0.06,
           speed: (0.44 + Math.random() * 0.3) * stInfo.speedMul,
           kind,
+          spin: Math.random() * Math.PI * 2,
+          spinV: (Math.random() - 0.5) * 3.5,
         });
       }
 
+      const w = canvas.width / dpr;
+      const h = canvas.height / dpr;
+
       // Update items & collision
-      const nextItems: FallingItem[] = [];
+      const nextItems: typeof items = [];
       let hudDirty = false;
       for (const it of items) {
         it.y += it.speed * dt;
-        if (it.y >= 0.78 && it.y <= 0.92 && Math.abs(it.x - bowlXRef.current) <= 0.125) {
+        it.spin += it.spinV * dt;
+        if (it.y >= 0.77 && it.y <= 0.92 && Math.abs(it.x - bowlXRef.current) <= 0.13) {
           if (it.kind === 'cabai') {
             playSfx('wrong', 0.85);
             lives -= 1;
             combo = 0;
+            shakeTimer = 0.28;
+            spawnBurst(it.x * w, it.y * h, '#FF5B4D', 12);
+            popups.push({ x: it.x * w, y: it.y * h - 10, text: 'PEDES! -1 ❤️', color: '#FF8A7A', life: 0.9 });
             hudDirty = true;
             if (lives <= 0) {
               finishedRef.current = true;
@@ -155,6 +184,15 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
             const pts = it.kind === 'kacang' ? 35 : it.kind === 'tahu' ? 20 : 10;
             score += pts;
             combo += 1;
+            bowlBounce = 1;
+            spawnBurst(it.x * w, it.y * h, it.kind === 'kacang' ? '#F4C66A' : '#FFF7E8', 10);
+            popups.push({
+              x: it.x * w,
+              y: it.y * h - 14,
+              text: `+${pts}${combo >= 3 ? ` 🔥x${combo}` : ''}`,
+              color: '#F4C66A',
+              life: 0.85,
+            });
             hudDirty = true;
             onScoreUpdate?.(score);
             playSfx(it.kind === 'kacang' ? 'glass' : 'pop', 0.8);
@@ -166,56 +204,208 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
       items = nextItems;
       if (hudDirty) setHud({ score, lives, timeLeft: secCeil, combo, stage: stInfo.stage, stageName: stInfo.stageName });
 
-      // Render on Canvas (60fps smooth)
-      const w = canvas.width / dpr;
-      const h = canvas.height / dpr;
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#264A3D');
-      grad.addColorStop(1, '#1A332A');
-      ctx.fillStyle = grad;
+      // Update 3D particles & floating popups
+      particles = particles.filter((p) => {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 260 * dt;
+        p.life -= dt;
+        return p.life > 0;
+      });
+      popups = popups.filter((p) => {
+        p.y -= 48 * dt;
+        p.life -= dt;
+        return p.life > 0;
+      });
+
+      // === 3D LIT ANGKRINGAN STAGE RENDER ===
+      ctx.save();
+      if (shakeTimer > 0) {
+        ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 6);
+      }
+
+      // Rich radial volumetric stage lighting
+      const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.12, 16, w * 0.5, h * 0.55, Math.max(w, h) * 0.85);
+      bgGrad.addColorStop(0, '#366956');
+      bgGrad.addColorStop(0.55, '#214437');
+      bgGrad.addColorStop(1, '#11251E');
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Helper text
-      ctx.fillStyle = 'rgba(255,247,232,0.55)';
-      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Geser jari / mouse / panah kiri-kanan untuk menangkap cilok!', w / 2, 22);
+      // Ambient floating 3D warm lantern bokeh orbs in depth
+      const lanternXs = [0.16, 0.38, 0.64, 0.85];
+      lanternXs.forEach((lx, i) => {
+        const cx = lx * w;
+        const cy = 42 + Math.sin(now * 0.0014 + i * 1.6) * 7;
+        const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34);
+        glow.addColorStop(0, 'rgba(255, 224, 140, 0.45)');
+        glow.addColorStop(0.5, 'rgba(244, 198, 106, 0.14)');
+        glow.addColorStop(1, 'transparent');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+        ctx.fill();
+      });
 
-      // Draw falling food pills
+      // 3D Perspective wooden Angkringan counter floor at bottom
+      const counterTop = h - 66;
+      const floorGrad = ctx.createLinearGradient(0, counterTop, 0, h);
+      floorGrad.addColorStop(0, '#5C3D25');
+      floorGrad.addColorStop(0.25, '#462C1A');
+      floorGrad.addColorStop(1, '#2B1A0E');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, counterTop, w, 66);
+
+      // Perspective floor planks converging toward center vanishing point
+      ctx.strokeStyle = 'rgba(244, 198, 106, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = -4; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(w / 2 + i * (w * 0.09), counterTop);
+        ctx.lineTo(w / 2 + i * (w * 0.19), h);
+        ctx.stroke();
+      }
+      // Golden beveled counter edge highlight
+      ctx.fillStyle = 'rgba(244, 198, 106, 0.42)';
+      ctx.fillRect(0, counterTop, w, 2.5);
+
+      // Helper text
+      ctx.fillStyle = 'rgba(255,247,232,0.68)';
+      ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Geser jari / mouse / panah kiri-kanan untuk tangkap cilok 3D!', w / 2, 22);
+
+      // Draw falling 3D glossy orbs (with specular highlight + rim shadow + floor shadow)
       for (const it of items) {
         const px = it.x * w;
         const py = it.y * h;
-        const style =
+        const depthScale = 0.84 + Math.max(0, it.y) * 0.24;
+        const rad = 22 * depthScale;
+
+        // Ground shadow projection on counter
+        const shadowAlpha = Math.max(0.08, Math.min(0.42, it.y * 0.45));
+        ctx.fillStyle = `rgba(10, 12, 10, ${shadowAlpha})`;
+        ctx.beginPath();
+        ctx.ellipse(px, h - 18, rad * 0.85, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const palette =
           it.kind === 'cilok'
-            ? { bg: '#FFF7E8', txt: '#24231F', icon: '🍡', pts: '+10' }
+            ? { hi: '#FFFFFF', mid: '#FFF4DC', lo: '#D5BFA0', txt: '#24231F', icon: '🍡', pts: '+10' }
             : it.kind === 'tahu'
-            ? { bg: '#F4C66A', txt: '#24231F', icon: '🟡', pts: '+20' }
+            ? { hi: '#FFF8D6', mid: '#F4C66A', lo: '#B37819', txt: '#24231F', icon: '🟡', pts: '+20' }
             : it.kind === 'kacang'
-            ? { bg: '#356654', txt: '#FFF7E8', icon: '🥣', pts: '+35' }
-            : { bg: '#C96B45', txt: '#FFF7E8', icon: '🌶️', pts: 'Awas' };
+            ? { hi: '#8CE0BA', mid: '#356654', lo: '#173228', txt: '#FFF7E8', icon: '🥣', pts: '+35' }
+            : { hi: '#FFA88C', mid: '#DC4C32', lo: '#7A1B10', txt: '#FFF7E8', icon: '🌶️', pts: 'Awas' };
 
-        ctx.fillStyle = style.bg;
-        ctx.strokeStyle = '#24231F';
-        ctx.lineWidth = 1.6;
-        drawRoundRect(px - 22, py - 22, 44, 44, 14);
+        // 3D sphere shading
+        const sphereGrad = ctx.createRadialGradient(px - rad * 0.32, py - rad * 0.34, rad * 0.1, px, py, rad);
+        sphereGrad.addColorStop(0, palette.hi);
+        sphereGrad.addColorStop(0.45, palette.mid);
+        sphereGrad.addColorStop(1, palette.lo);
 
-        ctx.font = '20px sans-serif';
-        ctx.fillText(style.icon, px, py + 2);
-        ctx.fillStyle = style.txt;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.sin(it.spin) * 0.14);
+
+        ctx.shadowColor = 'rgba(0,0,0,0.38)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 6;
+        ctx.fillStyle = sphereGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        // Glossy specular crescent
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(-rad * 0.28, -rad * 0.34, rad * 0.36, rad * 0.18, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `${Math.round(19 * depthScale)}px sans-serif`;
+        ctx.fillText(palette.icon, 0, 3);
+        ctx.fillStyle = palette.txt;
         ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(style.pts, px, py + 15);
+        ctx.fillText(palette.pts, 0, 15);
+        ctx.restore();
       }
 
-      // Draw gerobak bowl
+      // Draw 3D sculpted terracotta bowl with contact shadow & bounce!
       const bx = bowlXRef.current * w;
-      const by = h - 46;
-      ctx.fillStyle = '#C96B45';
-      ctx.strokeStyle = '#FFF7E8';
-      ctx.lineWidth = 2;
-      drawRoundRect(bx - 48, by, 96, 36, [8, 8, 22, 22]);
-      ctx.fillStyle = '#FFF7E8';
-      ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('MANGKUK', bx, by + 22);
+      const bounceY = Math.sin(bowlBounce * Math.PI) * 7;
+      const by = h - 52 + bounceY;
+      const tiltAngle = Math.max(-0.18, Math.min(0.18, bowlVel * 0.08));
+
+      // Floor contact shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.46)';
+      ctx.beginPath();
+      ctx.ellipse(bx, h - 12, 52, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(bx, by + 16);
+      ctx.rotate(tiltAngle);
+
+      // Bowl outer 3D body gradient
+      const bowlGrad = ctx.createLinearGradient(-50, -16, 50, 20);
+      bowlGrad.addColorStop(0, '#E28660');
+      bowlGrad.addColorStop(0.45, '#C96B45');
+      bowlGrad.addColorStop(1, '#7D351A');
+      ctx.fillStyle = bowlGrad;
+      ctx.beginPath();
+      ctx.moveTo(-50, -14);
+      ctx.quadraticCurveTo(-46, 22, 0, 24);
+      ctx.quadraticCurveTo(46, 22, 50, -14);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bowl dark recessed 3D rim ellipse (depth opening)
+      const rimGrad = ctx.createLinearGradient(0, -22, 0, -6);
+      rimGrad.addColorStop(0, '#3D1D11');
+      rimGrad.addColorStop(1, '#7A3820');
+      ctx.fillStyle = rimGrad;
+      ctx.strokeStyle = '#FFF4DF';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 50, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bowl specular band & label
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(-22, 2, 16, 4.5, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFDF9';
+      ctx.font = '800 10.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('MANGKUK', 0, 11);
+      ctx.restore();
+
+      // Draw 3D sparkle burst particles
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 1.6));
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Floating 3D score popups
+      for (const pop of popups) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.4));
+        ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillText(pop.text, pop.x + 1, pop.y + 2);
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, pop.x, pop.y);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
 
       rafId = requestAnimationFrame(frame);
     };
@@ -253,7 +443,7 @@ export function TangkapCilokGame({ onFinish, onScoreUpdate, sessionLength = 'med
         ref={canvasRef}
         onPointerDown={updatePointer}
         onPointerMove={updatePointer}
-        className="w-full h-[340px] sm:h-[370px] rounded-3xl border border-[#24231F]/15 touch-none select-none cursor-ew-resize block"
+        className="w-full h-[340px] sm:h-[370px] rounded-3xl border-2 border-[#D9B272]/60 shadow-[0_14px_34px_-12px_rgba(18,38,30,0.6),0_5px_0_#9E7C44] touch-none select-none cursor-ew-resize block"
       />
     </div>
   );
@@ -370,20 +560,35 @@ export function BalapKelerengGame({ onFinish, mpSession, sendMpAction, currentUs
 
   return (
     <div className="space-y-5">
-      <div className="rounded-3xl bg-[#FFF7E8] border border-[#24231F]/10 p-5 space-y-3.5">
+      {/* 3D Carved Wooden Track Lanes + Rolling Glass Marbles */}
+      <div
+        className="rounded-3xl bg-gradient-to-b from-[#6B4B2E] via-[#533820] to-[#3B2615] border-2 border-[#D9B272]/60 p-4 sm:p-5 space-y-3.5 shadow-[0_8px_0_#26170B,0_20px_38px_-14px_rgba(28,16,6,0.55),inset_0_2px_2px_rgba(255,236,195,0.28)]"
+        style={{ perspective: '900px' }}
+      >
         {lanes.map((lane) => (
           <div key={lane.id} className="space-y-1">
-            <div className="flex justify-between text-xs font-bold">
+            <div className="flex justify-between text-xs font-extrabold text-[#FFF7E8]">
               <span>{lane.name}</span>
-              <span>{Math.round(lane.pos)}%</span>
+              <span className="text-[#F4C66A]">{Math.round(lane.pos)}%</span>
             </div>
-            <div className="relative h-9 rounded-full bg-[#FFFDF9] border border-[#24231F]/12 overflow-hidden">
-              <div className="absolute inset-y-0 right-3 w-1.5 border-r-2 border-dashed border-[#C96B45]" />
+            <div className="relative h-10 rounded-full bg-gradient-to-b from-[#2A1B0E] via-[#3F2917] to-[#573A21] border border-[#D9B272]/30 shadow-[inset_0_4px_8px_rgba(0,0,0,0.65),inset_0_-1px_1px_rgba(255,232,188,0.25)] overflow-hidden">
+              {/* 3D Track Progress Glow Trail */}
               <div
-                style={{ left: `calc(${Math.min(92, lane.pos)}% + 6px)`, backgroundColor: lane.color }}
-                className="absolute top-1/2 -translate-y-1/2 h-7 w-7 rounded-full border-2 border-[#FFFDF9] shadow-sm transition-all duration-100 flex items-center justify-center text-[10px] font-extrabold text-white"
+                style={{ width: `${Math.min(96, lane.pos + 5)}%`, background: `linear-gradient(90deg, transparent, ${lane.color}55)` }}
+                className="absolute inset-y-0 left-0 transition-all duration-100"
+              />
+              {/* Checkered 3D Finish Gate */}
+              <div className="absolute inset-y-0 right-3 w-2 border-r-2 border-dashed border-[#F4C66A]" />
+              {/* Glossy 3D Rolling Glass Marble */}
+              <div
+                style={{
+                  left: `calc(${Math.min(91, lane.pos)}% + 6px)`,
+                  background: `radial-gradient(circle at 32% 28%, #FFFFFF 0%, ${lane.color} 45%, #161411 100%)`,
+                  transform: `translateY(-50%) rotate(${Math.round(lane.pos * 18)}deg)`,
+                }}
+                className="temu-3d-marble absolute top-1/2 h-8 w-8 rounded-full transition-all duration-100 flex items-center justify-center"
               >
-                ●
+                <span className="h-3.5 w-1.5 rounded-full bg-white/55 rotate-45 block" />
               </div>
             </div>
           </div>
@@ -392,12 +597,12 @@ export function BalapKelerengGame({ onFinish, mpSession, sendMpAction, currentUs
 
       <div className="space-y-2.5 text-center">
         <p className="text-xs font-bold text-[#264A3D]">{statusText}</p>
-        <div className="relative h-7 rounded-full bg-white border border-[#24231F]/15 overflow-hidden max-w-md mx-auto">
-          <div className="absolute inset-y-0 left-[38%] w-[24%] bg-[#264A3D]/25 border-x border-[#264A3D]/50" />
+        <div className="relative h-8 rounded-full bg-gradient-to-b from-[#EAE2D2] to-[#FFFDF9] border-2 border-[#D9B272]/50 shadow-[inset_0_3px_6px_rgba(58,42,24,0.18),0_3px_0_rgba(138,104,52,0.16)] overflow-hidden max-w-md mx-auto">
+          <div className="absolute inset-y-0 left-[38%] w-[24%] bg-gradient-to-b from-[#34785E]/40 to-[#264A3D]/35 border-x-2 border-[#264A3D]/60" />
           <div
             ref={needleRef}
             style={{ left: '50%' }}
-            className="absolute top-0 bottom-0 w-3 -translate-x-1/2 bg-[#C96B45] rounded-full will-change-[left]"
+            className="absolute top-0.5 bottom-0.5 w-3.5 -translate-x-1/2 bg-gradient-to-b from-[#E88C64] to-[#A84621] rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.4)] will-change-[left]"
           />
         </div>
         <button
@@ -407,7 +612,7 @@ export function BalapKelerengGame({ onFinish, mpSession, sendMpAction, currentUs
           }}
           className="temu-btn-primary rounded-full px-10 py-3.5 text-base font-extrabold touch-manipulation"
         >
-          DORONG GUNDU!
+          DORONG GUNDU 3D!
         </button>
       </div>
     </div>
@@ -461,7 +666,10 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
     let spawnAcc = 0;
     let remaining = totalSec;
     let lastSec = totalSec;
-    let roadOffset = 0;
+    let roadPhase = 0;
+    let visualLane = 1;
+    let flashColor: string | null = null;
+    let flashAlpha = 0;
     let lastTs = performance.now();
     let raf = 0;
     const zones = ['Stage 1 · Alun-Alun', 'Stage 2 · Malioboro', 'Stage 3 · Tugu Jogja', 'Stage 4 · Parangtritis'];
@@ -477,6 +685,11 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
       const zone = zones[zIdx];
       const speedMul = 1 + zIdx * 0.18;
 
+      // Smooth 3D steering & lean interpolation
+      const laneDiff = laneRef.current - visualLane;
+      visualLane += laneDiff * Math.min(1, dt * 14);
+      flashAlpha = Math.max(0, flashAlpha - dt * 2.5);
+
       scoreAcc += dt * 18;
       if (scoreAcc >= 1) {
         score += Math.floor(scoreAcc);
@@ -491,7 +704,7 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
       }
       if (remaining <= 0) {
         finishedRef.current = true;
-        onFinish(score, `Gowes becak selesai sampai ${zone}! Skor kamu: ${score}.`, score >= 150);
+        onFinish(score, `Gowes becak 3D selesai sampai ${zone}! Skor kamu: ${score}.`, score >= 150);
         return;
       }
 
@@ -500,20 +713,24 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
         spawnAcc = 0;
         obs.push({
           lane: Math.floor(Math.random() * 3),
-          y: -0.08,
-          type: Math.random() < 0.42 ? 'teh' : 'cone',
+          y: 0.01,
+          type: Math.random() < 0.44 ? 'teh' : 'cone',
         });
       }
 
       const nextObs: typeof obs = [];
       for (const o of obs) {
-        o.y += 0.62 * speedMul * dt;
-        if (o.y >= 0.74 && o.y <= 0.9 && o.lane === laneRef.current) {
+        o.y += 0.56 * speedMul * dt;
+        if (o.y >= 0.78 && o.y <= 0.93 && o.lane === laneRef.current) {
           if (o.type === 'teh') {
             score += 35;
+            flashColor = 'rgba(244, 198, 106, 0.35)';
+            flashAlpha = 1;
             playSfx('correct', 0.85);
           } else {
             score = Math.max(0, score - 30);
+            flashColor = 'rgba(220, 53, 69, 0.38)';
+            flashAlpha = 1;
             playSfx('wrong', 0.85);
           }
           setHud({ score, timeLeft: sec, zone });
@@ -523,48 +740,225 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
       }
       obs = nextObs;
 
-      // Render road
+      // === TRUE 3D PERSPECTIVE MALIOBORO HIGHWAY RENDER ===
       const w = canvas.width / dpr;
       const h = canvas.height / dpr;
-      roadOffset = (roadOffset + 220 * dt) % 44;
+      const horizonY = h * 0.3;
+      const roadTopW = w * 0.18;
+      const roadBotW = w * 0.96;
+      const vanishX = w * 0.5 - (visualLane - 1) * 14; // Subtle camera strafe!
+      roadPhase = (roadPhase + 2.4 * speedMul * dt) % 1;
 
-      ctx.fillStyle = '#2A2824';
-      ctx.fillRect(0, 0, w, h);
+      // Project normalized depth t in [0..1] (0=horizon, 1=camera) with perspective foreshortening
+      const projectY = (t: number) => horizonY + Math.pow(Math.max(0, t), 1.65) * (h - horizonY);
+      const roadWidthAt = (t: number) => roadTopW + Math.pow(Math.max(0, t), 1.65) * (roadBotW - roadTopW);
+      const roadCenterAt = (t: number) => vanishX + Math.pow(Math.max(0, t), 1.65) * (w * 0.5 - vanishX);
 
-      // Dashed lane dividers
-      ctx.strokeStyle = 'rgba(255,247,232,0.28)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([20, 24]);
-      ctx.lineDashOffset = -roadOffset;
-      for (const x of [w / 3, (w * 2) / 3]) {
+      // 1. Golden Nusantara Twilight Sky
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+      skyGrad.addColorStop(0, '#1B3A30');
+      skyGrad.addColorStop(0.58, '#8C4E38');
+      skyGrad.addColorStop(1, '#F4C66A');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, horizonY + 2);
+
+      // Glowing setting sun orb on horizon
+      const sunGrad = ctx.createRadialGradient(vanishX, horizonY - 8, 4, vanishX, horizonY - 8, 52);
+      sunGrad.addColorStop(0, '#FFFDF2');
+      sunGrad.addColorStop(0.35, 'rgba(244, 198, 106, 0.85)');
+      sunGrad.addColorStop(1, 'transparent');
+      ctx.fillStyle = sunGrad;
+      ctx.beginPath();
+      ctx.arc(vanishX, horizonY - 8, 52, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Distant Tugu Jogja silhouette at horizon
+      ctx.fillStyle = '#2A221D';
+      ctx.fillRect(vanishX - 4, horizonY - 26, 8, 26);
+      ctx.beginPath();
+      ctx.moveTo(vanishX - 6, horizonY - 26);
+      ctx.lineTo(vanishX, horizonY - 36);
+      ctx.lineTo(vanishX + 6, horizonY - 26);
+      ctx.fill();
+
+      // 2. Ground grass / Malioboro sidewalk plane
+      const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+      groundGrad.addColorStop(0, '#234438');
+      groundGrad.addColorStop(1, '#142921');
+      ctx.fillStyle = groundGrad;
+      ctx.fillRect(0, horizonY, w, h - horizonY);
+
+      // 3. Perspective 3D Road Trapezoid
+      const roadGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+      roadGrad.addColorStop(0, '#3C3833');
+      roadGrad.addColorStop(1, '#1D1B18');
+      ctx.fillStyle = roadGrad;
+      ctx.beginPath();
+      ctx.moveTo(vanishX - roadTopW / 2, horizonY);
+      ctx.lineTo(vanishX + roadTopW / 2, horizonY);
+      ctx.lineTo(w * 0.5 + roadBotW / 2, h);
+      ctx.lineTo(w * 0.5 - roadBotW / 2, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // 4. Rushing 3D Curbs, Road Stripes & Streetlamps (painter's order far -> near)
+      const segCount = 12;
+      for (let i = 0; i < segCount; i++) {
+        const t0 = (i + roadPhase) / segCount;
+        const t1 = Math.min(1.05, (i + 0.55 + roadPhase) / segCount);
+        const y0 = projectY(t0);
+        const y1 = projectY(t1);
+        const w0 = roadWidthAt(t0);
+        const w1 = roadWidthAt(t1);
+        const c0 = roadCenterAt(t0);
+        const c1 = roadCenterAt(t1);
+        const curb0 = Math.max(3, w0 * 0.045);
+        const curb1 = Math.max(4, w1 * 0.045);
+
+        // Alternating terracotta / cream 3D road curbs
+        ctx.fillStyle = i % 2 === 0 ? '#C96B45' : '#FFF7E8';
+        // Left curb
         ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
+        ctx.moveTo(c0 - w0 / 2 - curb0, y0);
+        ctx.lineTo(c0 - w0 / 2, y0);
+        ctx.lineTo(c1 - w1 / 2, y1);
+        ctx.lineTo(c1 - w1 / 2 - curb1, y1);
+        ctx.closePath();
+        ctx.fill();
+        // Right curb
+        ctx.beginPath();
+        ctx.moveTo(c0 + w0 / 2, y0);
+        ctx.lineTo(c0 + w0 / 2 + curb0, y0);
+        ctx.lineTo(c1 + w1 / 2 + curb1, y1);
+        ctx.lineTo(c1 + w1 / 2, y1);
+        ctx.closePath();
+        ctx.fill();
 
-      // Draw pickups & cones
+        // Perspective lane dividers (1/3 and 2/3 across road)
+        ctx.strokeStyle = 'rgba(255, 247, 232, 0.42)';
+        ctx.lineWidth = Math.max(1, t0 * 3.2);
+        for (const frac of [-1 / 6, 1 / 6]) {
+          ctx.beginPath();
+          ctx.moveTo(c0 + w0 * frac, y0);
+          ctx.lineTo(c1 + w1 * frac, y1);
+          ctx.stroke();
+        }
+
+        // Glowing warm streetlamps rushing past every 3rd segment
+        if (i % 3 === 0 && t0 > 0.08) {
+          const poleH = 12 + Math.pow(t0, 1.5) * 62;
+          for (const side of [-1, 1]) {
+            const lx = c0 + side * (w0 / 2 + curb0 + 8 * t0);
+            ctx.strokeStyle = '#181614';
+            ctx.lineWidth = Math.max(1.5, t0 * 3.5);
+            ctx.beginPath();
+            ctx.moveTo(lx, y0);
+            ctx.lineTo(lx, y0 - poleH);
+            ctx.stroke();
+
+            const lampR = 4 + t0 * 11;
+            const lg = ctx.createRadialGradient(lx, y0 - poleH, 1, lx, y0 - poleH, lampR);
+            lg.addColorStop(0, '#FFFDF2');
+            lg.addColorStop(0.45, 'rgba(244, 198, 106, 0.85)');
+            lg.addColorStop(1, 'transparent');
+            ctx.fillStyle = lg;
+            ctx.beginPath();
+            ctx.arc(lx, y0 - poleH, lampR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // 5. Draw Obstacles & Es Teh Pickups in true far->near 3D depth order
+      const sortedObs = [...obs].sort((a, b) => a.y - b.y);
       ctx.textAlign = 'center';
-      ctx.font = '28px sans-serif';
-      for (const o of obs) {
-        const px = (o.lane + 0.5) * (w / 3);
-        const py = o.y * h;
+      for (const o of sortedObs) {
+        const t = Math.max(0.02, o.y);
+        const py = projectY(t);
+        const rw = roadWidthAt(t);
+        const rc = roadCenterAt(t);
+        const laneOffset = (o.lane - 1) * (rw / 3);
+        const px = rc + laneOffset;
+        const sc = 0.28 + Math.pow(t, 1.35) * 1.1;
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 4 * sc, 16 * sc, 5 * sc, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (o.type === 'teh') {
+          // Glowing golden 3D pickup aura
+          const aura = ctx.createRadialGradient(px, py - 10 * sc, 2, px, py - 10 * sc, 24 * sc);
+          aura.addColorStop(0, 'rgba(244, 198, 106, 0.72)');
+          aura.addColorStop(1, 'transparent');
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(px, py - 10 * sc, 24 * sc, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.font = `${Math.round(28 * sc)}px sans-serif`;
         ctx.fillText(o.type === 'teh' ? '🧋' : '🚧', px, py);
       }
 
-      // Draw Becak
-      const bx = (laneRef.current + 0.5) * (w / 3);
-      const by = h - 54;
-      ctx.fillStyle = '#C96B45';
-      ctx.strokeStyle = '#FFF7E8';
-      ctx.lineWidth = 2;
+      // 6. Draw 3D Becak in foreground with headlight beam, ground shadow & banking tilt
+      const bT = 0.88;
+      const by = projectY(bT);
+      const bRw = roadWidthAt(bT);
+      const bRc = roadCenterAt(bT);
+      const bx = bRc + (visualLane - 1) * (bRw / 3);
+
+      // Headlight beam cast forward on 3D road
+      const beam = ctx.createLinearGradient(bx, by - 12, bx, by - 95);
+      beam.addColorStop(0, 'rgba(255, 243, 196, 0.42)');
+      beam.addColorStop(1, 'transparent');
+      ctx.fillStyle = beam;
       ctx.beginPath();
-      ctx.roundRect(bx - 28, by, 56, 42, 14);
+      ctx.moveTo(bx - 22, by - 12);
+      ctx.lineTo(bx + 22, by - 12);
+      ctx.lineTo(bx + 54, by - 95);
+      ctx.lineTo(bx - 54, by - 95);
+      ctx.closePath();
+      ctx.fill();
+
+      // Contact shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 18, 36, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3D Sculpted Becak body
+      ctx.save();
+      ctx.translate(bx, by - 4);
+      ctx.rotate(Math.max(-0.22, Math.min(0.22, laneDiff * 0.28)));
+      const bGrad = ctx.createLinearGradient(-30, -24, 30, 22);
+      bGrad.addColorStop(0, '#E3845E');
+      bGrad.addColorStop(0.55, '#C96B45');
+      bGrad.addColorStop(1, '#7A3317');
+      ctx.fillStyle = bGrad;
+      ctx.strokeStyle = '#FFF7E8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-30, -22, 60, 42, 14);
       ctx.fill();
       ctx.stroke();
-      ctx.font = '24px sans-serif';
-      ctx.fillText('🛺', bx, by + 30);
+
+      // Glossy top canopy highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath();
+      ctx.roundRect(-24, -18, 48, 12, 8);
+      ctx.fill();
+
+      ctx.font = '26px sans-serif';
+      ctx.fillText('🛺', 0, 9);
+      ctx.restore();
+
+      if (flashAlpha > 0 && flashColor) {
+        ctx.globalAlpha = flashAlpha;
+        ctx.fillStyle = flashColor;
+        ctx.fillRect(0, 0, w, h);
+        ctx.globalAlpha = 1;
+      }
 
       raf = requestAnimationFrame(frame);
     };
@@ -599,7 +993,7 @@ export function BalapBecakGame({ onFinish, onScoreUpdate, sessionLength = 'mediu
       <canvas
         ref={canvasRef}
         onPointerDown={handleTapLane}
-        className="w-full max-w-md mx-auto h-[340px] rounded-3xl border border-[#24231F]/15 touch-none select-none cursor-pointer block"
+        className="w-full max-w-md mx-auto h-[350px] rounded-3xl border-2 border-[#D9B272]/60 shadow-[0_14px_34px_-12px_rgba(18,38,30,0.6),0_5px_0_#9E7C44] touch-none select-none cursor-pointer block"
       />
       <p className="text-center text-xs text-[#6A6357] font-medium">
         Sentuh jalur kiri/tengah/kanan atau Panah Kiri/Kanan · 🧋 Es Teh (+35) · 🚧 Rintangan (-30)
@@ -684,23 +1078,25 @@ export function TapSecepatnyaGame({ onFinish, onScoreUpdate }: GameComponentProp
         )}
       </div>
 
-      <button
-        onPointerDown={(e) => {
-          e.preventDefault();
-          handleAction();
-        }}
-        className={`w-full max-w-md h-56 rounded-[2rem] border border-[#24231F]/12 shadow-lg text-2xl font-extrabold transition active:scale-[0.98] touch-manipulation select-none ${
-          phase === 'wait'
-            ? 'bg-[#FCEEEF] text-[#24231F]'
-            : phase === 'go'
-            ? 'bg-[#264A3D] text-[#FFFDF9]'
-            : 'bg-[#C96B45] text-[#FFFDF9]'
-        }`}
-      >
-        {phase === 'wait' && 'TUNGGU LAMPU HIJAU…'}
-        {phase === 'go' && 'TAP SEKARANG!'}
-        {phase === 'sprint' && `TAP TERUS! (${taps})`}
-      </button>
+      <div className="mx-auto w-full max-w-md rounded-[2.6rem] bg-gradient-to-b from-[#EBD5A7] via-[#CFA964] to-[#9E7837] p-3 shadow-[0_10px_0_#6E5020,0_24px_46px_-14px_rgba(42,28,12,0.45),inset_0_2px_2px_rgba(255,250,235,0.85)]">
+        <button
+          onPointerDown={(e) => {
+            e.preventDefault();
+            handleAction();
+          }}
+          className={`temu-3d-buzzer w-full h-52 rounded-[2rem] border-2 border-[#FFFDF9]/50 text-2xl font-black tracking-wide touch-manipulation select-none ${
+            phase === 'wait'
+              ? 'bg-gradient-to-b from-[#FCEEEF] to-[#F3C7C7] text-[#24231F]'
+              : phase === 'go'
+              ? 'bg-gradient-to-b from-[#3A7A63] to-[#1D4033] text-[#FFFDF9]'
+              : 'bg-gradient-to-b from-[#E6845C] to-[#AD4822] text-[#FFFDF9]'
+          }`}
+        >
+          {phase === 'wait' && 'TUNGGU LAMPU HIJAU…'}
+          {phase === 'go' && 'TAP SEKARANG!'}
+          {phase === 'sprint' && `TAP TERUS! (${taps})`}
+        </button>
+      </div>
     </div>
   );
 }
@@ -842,31 +1238,32 @@ export function MemoryCardGame({
           Cocok: {matchedIds.length / 2} / {pairCount}
         </span>
       </div>
-      <div className="grid grid-cols-4 gap-2.5 max-w-md mx-auto">
+      <div className="grid grid-cols-4 gap-3 max-w-md mx-auto">
         {baseCards.map((c) => {
           const isMatched = matchedIds.includes(c.uid);
           const isFlipped = flippedIds.includes(c.uid);
+          const revealed = isFlipped || isMatched;
           return (
             <button
               key={c.uid}
               disabled={!isMyTurn}
               onClick={() => handleFlip(c.uid)}
-              className={`aspect-square rounded-2xl border flex flex-col items-center justify-center transition touch-manipulation ${
-                isFlipped || isMatched
-                  ? isMatched
-                    ? 'bg-[#FDF4DC] border-[#F2DC9B] scale-95'
-                    : 'bg-[#FFFDF9] border-[#24231F]/15'
-                  : 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D] hover:bg-[#356654] shadow-sm'
-              }`}
+              className="temu-3d-flip-scene aspect-square touch-manipulation focus:outline-none group"
+              aria-label={revealed ? c.label : 'Kartu tertutup'}
             >
-              {isFlipped || isMatched ? (
-                <>
-                  <span className="text-2xl">{c.emoji}</span>
-                  <span className="text-[10px] font-bold mt-0.5">{c.label}</span>
-                </>
-              ) : (
-                <span className="text-lg font-extrabold text-[#F4C66A]">✦</span>
-              )}
+              <div className={`temu-3d-flip-card ${revealed ? 'is-flipped' : 'group-hover:-translate-y-1'}`}>
+                {/* Back Face (Embossed Luxury Emerald + Gold Star) */}
+                <div className="temu-3d-flip-face temu-3d-flip-back">
+                  <div className="w-[78%] h-[78%] rounded-xl border border-[#F4C66A]/40 flex items-center justify-center">
+                    <span className="text-xl font-black text-[#F4C66A] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]">✦</span>
+                  </div>
+                </div>
+                {/* Front Face (Sculpted Porcelain / Liquid Gold when Matched) */}
+                <div className={`temu-3d-flip-face temu-3d-flip-front ${isMatched ? 'is-matched' : ''}`}>
+                  <span className="text-2xl sm:text-3xl drop-shadow-[0_4px_4px_rgba(36,35,31,0.22)]">{c.emoji}</span>
+                  <span className="text-[10px] font-extrabold text-[#24231F] mt-0.5">{c.label}</span>
+                </div>
+              </div>
             </button>
           );
         })}
@@ -1013,17 +1410,22 @@ export function SuitOnlineGame({
         <p className="text-sm font-bold text-[#C96B45]">{lastLog}</p>
       )}
 
-      <div className="grid grid-cols-3 gap-3 max-w-lg mx-auto">
+      <div className="grid grid-cols-3 gap-3.5 max-w-lg mx-auto">
         {moves.map((m) => (
-          <button
+          <Tilt3D
             key={m.id}
-            disabled={iLocked}
-            onClick={() => handlePick(m.id)}
-            className="temu-card temu-card-interactive p-4 sm:p-5 flex flex-col items-center gap-2 touch-manipulation disabled:opacity-50"
+            maxTilt={12}
+            onClick={() => !iLocked && handlePick(m.id)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && !iLocked && handlePick(m.id)}
+            className={`temu-card p-4 sm:p-5 flex flex-col items-center gap-2 touch-manipulation cursor-pointer hover:border-[#D9962B] ${
+              iLocked ? 'opacity-50 pointer-events-none' : ''
+            }`}
           >
-            <span className="text-4xl">{m.emoji}</span>
-            <span className="text-xs font-bold">{m.label}</span>
-          </button>
+            <span className="text-4xl sm:text-5xl drop-shadow-[0_6px_8px_rgba(36,35,31,0.25)]">{m.emoji}</span>
+            <span className="text-xs font-extrabold">{m.label}</span>
+          </Tilt3D>
         ))}
       </div>
     </div>

@@ -192,15 +192,20 @@ function UnoCardTile({
       type="button"
       disabled={disabled || !onClick}
       onClick={onClick}
-      className={`relative shrink-0 ${dims} ${bgCls} border-2 border-[#24231F] p-1.5 select-none text-left transition-all duration-150 ${
+      className={`temu-3d-uno-card relative shrink-0 ${dims} ${bgCls} border-2 border-[#24231F] p-1.5 select-none text-left transition-all duration-200 ${
         onClick
           ? playable
-            ? 'cursor-pointer ring-2 ring-[#F4C66A] -translate-y-1.5 hover:-translate-y-3 shadow-[0_10px_20px_-8px_rgba(36,35,31,0.45)]'
+            ? 'temu-3d-uno-card-playable cursor-pointer ring-2 ring-[#F4C66A] -translate-y-1.5'
             : 'opacity-55 cursor-not-allowed'
-          : 'shadow-[0_12px_24px_-10px_rgba(36,35,31,0.35)]'
+          : ''
       }`}
       aria-label={`Kartu ${meta ? meta.label : 'Wild'} ${cardLabel(card.value)}`}
     >
+      {/* Glossy 3D plastic card light sheen */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] bg-gradient-to-br from-white/35 via-transparent to-black/15"
+      />
       {/* Inner cream border */}
       <div className="w-full h-full rounded-[9px] border border-[#FFFDF9]/75 relative overflow-hidden flex items-center justify-center">
         {/* Corner top-left */}
@@ -645,33 +650,34 @@ export function KartuSatuGame({
         ))}
       </div>
 
-      {/* Center Table: Draw Pile + Active Discard Card + Color & Direction */}
-      <div className="rounded-[2rem] bg-[#264A3D] bg-batik-forest text-[#FFFDF9] p-4 sm:p-6 space-y-4">
+      {/* Center 3D Luxury Velvet Lounge Table: Stacked 3D Deck + Angled 3D Discard */}
+      <div className="temu-3d-uno-table rounded-[2rem] text-[#FFFDF9] p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-extrabold ${activeColorMeta.badge}`}>
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-extrabold shadow-sm ${activeColorMeta.badge}`}>
             Warna Aktif: {activeColorMeta.label}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9]/15 px-3 py-1">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9]/15 border border-[#FFFDF9]/15 px-3 py-1">
             {direction === 1 ? <RotateCw className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
             {direction === 1 ? 'Searah' : 'Balik Arah'}
           </span>
         </div>
 
-        <div className="flex items-center justify-center gap-5 sm:gap-8 py-2">
-          {/* Draw Pile */}
+        <div className="flex items-center justify-center gap-6 sm:gap-10 py-3" style={{ perspective: '900px' }}>
+          {/* Stacked 3D Draw Pile */}
           <button
             type="button"
             disabled={!isMyTurn}
             onClick={handleDrawCard}
-            className={`relative w-24 h-36 sm:w-28 sm:h-40 rounded-2xl bg-[#1C2A24] border-2 border-[#F4C66A] flex flex-col items-center justify-center gap-1.5 shadow-lg transition ${
+            style={{ transform: 'rotateX(12deg) rotateY(8deg)' }}
+            className={`temu-3d-deck-stack relative w-24 h-36 sm:w-28 sm:h-40 rounded-2xl bg-gradient-to-b from-[#253830] to-[#131F1A] border-2 border-[#F4C66A] flex flex-col items-center justify-center gap-1.5 transition-all duration-200 ${
               isMyTurn
                 ? !hasPlayableCard
-                  ? 'cursor-pointer ring-4 ring-[#F4C66A]/70 scale-105 animate-pulse'
-                  : 'cursor-pointer hover:-translate-y-1'
-                : 'opacity-70 cursor-not-allowed'
+                  ? 'cursor-pointer ring-4 ring-[#F4C66A]/80 scale-105 animate-pulse'
+                  : 'cursor-pointer hover:-translate-y-2 hover:scale-[1.03]'
+                : 'opacity-75 cursor-not-allowed'
             }`}
           >
-            <div className="w-14 h-20 rounded-xl bg-[#C96B45] border border-[#FFFDF9]/60 -rotate-12 flex items-center justify-center">
+            <div className="w-14 h-20 rounded-xl bg-gradient-to-br from-[#DC7E57] to-[#A64823] border border-[#FFFDF9]/75 -rotate-12 flex items-center justify-center shadow-md">
               <span className="text-xs font-black text-[#FFFDF9] rotate-12 tracking-wider">SATU</span>
             </div>
             <span className="text-[11px] font-extrabold text-[#F4C66A]">
@@ -679,10 +685,16 @@ export function KartuSatuGame({
             </span>
           </button>
 
-          {/* Discard Top Card */}
-          <div className="flex flex-col items-center gap-1.5">
-            <UnoCardTile card={topCard} size="lg" />
-            <span className="text-[10px] font-bold text-[#FFFDF9]/75">Kartu Meja</span>
+          {/* Angled 3D Discard Top Card with Stacked Depth Beneath */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="relative" style={{ transform: 'rotateX(10deg) rotateZ(-3deg)' }}>
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-2xl bg-[#FFFDF9]/20 border border-[#FFFDF9]/25 rotate-6 translate-x-1.5 translate-y-1.5"
+              />
+              <UnoCardTile card={topCard} size="lg" />
+            </div>
+            <span className="text-[10px] font-bold text-[#F4C66A]/90 uppercase tracking-wider">Kartu Meja</span>
           </div>
         </div>
 
