@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AuthoritativeGameSession, GameId, GamePlayerState, SessionLength } from '../shared/types.ts';
+import { isAnswerMatch } from '../shared/answerMatch.ts';
 import { DRAW_WORDS_ID, IMPOSTOR_PAIRS_ID, QUIZ_NUSANTARA_POOL } from '../src/games/gameDecks.ts';
 
 export type UnoColor = 'red' | 'yellow' | 'green' | 'blue' | 'wild';
@@ -560,10 +561,10 @@ export class AuthoritativeGameEngine {
       if (action.type === 'guess' && st.drawerId !== userId) {
         const guess = String(action.payload?.text ?? '').trim();
         if (!guess) return { error: 'Tebakan kosong.' };
-        const answer = String(internal.secrets.drawWord ?? '').toLowerCase().trim();
+        const answer = String(internal.secrets.drawWord ?? '').trim();
         const guessedSet = internal.secrets.guessedBy as Set<string>;
         if (guessedSet.has(userId)) return { error: 'Kamu sudah menebak benar!' };
-        const correct = guess.toLowerCase() === answer;
+        const correct = isAnswerMatch(guess, answer);
         st.guesses.push({
           id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           userId,

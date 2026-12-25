@@ -35,6 +35,7 @@ import {
   shuffleQuizOptions,
   useSoloGameState,
 } from './gameUtils';
+import { isAnswerMatch } from '../../shared/answerMatch';
 
 // Helper to resolve active turn player in Multiplayer
 function getActiveTurnPlayer(mpSession: GameComponentProps['mpSession'], turnIdx: number) {
@@ -42,8 +43,9 @@ function getActiveTurnPlayer(mpSession: GameComponentProps['mpSession'], turnIdx
   return mpSession.players[turnIdx % mpSession.players.length];
 }
 
-// 1. TEBAK KATA — Synchronized Stage, Clues & Winner in MP
+// 1. TEBAK KATA — Synchronized Stage, Clues, Fuzzy Matching & 3-Strike Reveal
 function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
+  const MAX_WRONG = 3;
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
   const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
@@ -51,17 +53,67 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
 
   const [localIdx, setLocalIdx] = useSoloGameState<number>('tebak-kata:idx', 0, !mpSession);
   const [localClueCount, setLocalClueCount] = useSoloGameState<number>('tebak-kata:clue', 1, !mpSession);
+  const [localWrongCount, setLocalWrongCount] = useSoloGameState<number>('tebak-kata:wrong', 0, !mpSession);
+  const [localRevealed, setLocalRevealed] = useState<string | null>(null);
   const [guess, setGuess] = useState('');
   const [score, setScore] = useSoloGameState<number>('tebak-kata:score', 0, !mpSession);
   const [msg, setMsg] = useState('');
+  const advancingStageRef = useRef<number | null>(null);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const clueCount = mpSession ? Math.max(1, Number(shared.data.clueCount ?? 1)) : localClueCount;
+  const wrongCount = mpSession ? Math.max(0, Number(shared.data.wrongCount ?? 0)) : localWrongCount;
+  const revealedAnswer = mpSession ? String(shared.data.revealedAnswer ?? '') || null : localRevealed;
+  const revealedBy = mpSession ? String(shared.data.revealedBy ?? '') : currentUserId;
   const current = deck[idx];
   const lastBanner = mpSession ? String(shared.data.lastBanner ?? '') : msg;
 
+  const advanceAfterReveal = () => {
+    if (advancingStageRef.current === idx) return;
+    advancingStageRef.current = idx;
+    const isLast = idx + 1 >= deck.length;
+    setGuess('');
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', {
+        advanceStage: !isLast,
+        resetData: {
+          clueCount: 1,
+          wrongCount: 0,
+          revealedAnswer: '',
+          revealedBy: '',
+          lastBanner: `Jawaban soal sebelumnya: ${current.word}`,
+        },
+        finish: isLast,
+      });
+      return;
+    }
+    setLocalRevealed(null);
+    setLocalWrongCount(0);
+    setLocalClueCount(1);
+    setMsg(`Jawaban soal sebelumnya: ${current.word}`);
+    if (isLast) {
+      onFinish(score, `Sesi ${deck.length} stage Tebak Kata selesai! Skor: ${score}`, score >= 200);
+    } else {
+      setLocalIdx((i) => i + 1);
+    }
+  };
+
+  useEffect(() => {
+    advancingStageRef.current = null;
+  }, [idx]);
+
+  useEffect(() => {
+    if (!revealedAnswer) return;
+    // In MP only the player who triggered the 3rd strike (or host) schedules the single auto-advance
+    if (mpSession && revealedBy !== currentUserId && mpSession.hostId !== currentUserId) return;
+    const t = window.setTimeout(() => advanceAfterReveal(), 2200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealedAnswer, idx]);
+
   const handleOpenClue = () => {
+    if (revealedAnswer) return;
     const nextClue = Math.min(current.clues.length, clueCount + 1);
     if (mpSession && sendMpAction) {
       void sendMpAction('sync-state', { patch: { clueCount: nextClue } });
@@ -72,7 +124,8 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
 
   const handleGuess = (e: React.FormEvent) => {
     e.preventDefault();
-    if (guess.trim().toUpperCase() === current.word) {
+    if (!guess.trim() || revealedAnswer) return;
+    if (isAnswerMatch(guess, current.word)) {
       const pts = 180 - (clueCount - 1) * 40;
       playTone(720, 0.14);
       setGuess('');
@@ -81,7 +134,13 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
         void sendMpAction('sync-state', {
           scoreDelta: pts,
           advanceStage: !isLast,
-          resetData: { clueCount: 1, lastBanner: `Jawaban benar: ${current.word} (+${pts})` },
+          resetData: {
+            clueCount: 1,
+            wrongCount: 0,
+            revealedAnswer: '',
+            revealedBy: '',
+            lastBanner: `Jawaban benar: ${current.word} (+${pts})`,
+          },
           finish: isLast,
         });
         return;
@@ -89,13 +148,40 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
       const nextScore = score + pts;
       setScore(nextScore);
       setLocalClueCount(1);
-      setMsg(`Tepat! +${pts} poin`);
+      setLocalWrongCount(0);
+      setMsg(`Tepat! (${current.word}) +${pts} poin`);
       if (idx + 1 >= deck.length) {
         onFinish(nextScore, `Semua ${deck.length} stage Tebak Kata selesai dengan skor ${nextScore}!`, true);
       } else setLocalIdx((i) => i + 1);
     } else {
       playTone(210, 0.15, 'sawtooth');
-      setMsg('Belum pas! Coba buka clue tambahan atau tebak lagi.');
+      const nextWrong = wrongCount + 1;
+      if (nextWrong >= MAX_WRONG) {
+        setGuess('');
+        if (mpSession && sendMpAction) {
+          void sendMpAction('sync-state', {
+            patch: {
+              wrongCount: nextWrong,
+              revealedAnswer: current.word,
+              revealedBy: currentUserId,
+              lastBanner: `3x salah! Jawabannya adalah ${current.word}. Lanjut ke soal berikutnya…`,
+            },
+          });
+        } else {
+          setLocalWrongCount(nextWrong);
+          setLocalRevealed(current.word);
+          setMsg('');
+        }
+      } else {
+        const rem = MAX_WRONG - nextWrong;
+        const hintMsg = `Belum pas! (Salah ${nextWrong}/${MAX_WRONG} · sisa ${rem} kesempatan). Coba buka clue tambahan atau tebak lagi.`;
+        if (mpSession && sendMpAction) {
+          void sendMpAction('sync-state', { patch: { wrongCount: nextWrong, lastBanner: hintMsg } });
+        } else {
+          setLocalWrongCount(nextWrong);
+          setMsg(hintMsg);
+        }
+      }
     }
   };
 
@@ -104,11 +190,19 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
       const isLast = idx + 1 >= deck.length;
       void sendMpAction('sync-state', {
         advanceStage: !isLast,
-        resetData: { clueCount: 1, lastBanner: `Stage dilewati — jawaban: ${current.word}` },
+        resetData: {
+          clueCount: 1,
+          wrongCount: 0,
+          revealedAnswer: '',
+          revealedBy: '',
+          lastBanner: `Stage dilewati — jawaban: ${current.word}`,
+        },
         finish: isLast,
       });
       return;
     }
+    setLocalRevealed(null);
+    setLocalWrongCount(0);
     if (idx + 1 >= deck.length) onFinish(score, `Sesi ${deck.length} stage selesai! Skor: ${score}`, score >= 200);
     else {
       setLocalIdx((i) => i + 1);
@@ -117,12 +211,25 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
     }
   };
 
+  const remainingTries = Math.max(0, MAX_WRONG - wrongCount);
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">
-          Stage {idx + 1}/{deck.length}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-[#FDF4DC] border border-[#F2DC9B] px-3.5 py-1">
+            Stage {idx + 1}/{deck.length}
+          </span>
+          <span
+            className={`rounded-full px-3 py-1 border ${
+              remainingTries <= 1
+                ? 'bg-[#FCE8E6] border-[#C96B45]/40 text-[#A84824]'
+                : 'bg-white border-[#24231F]/15 text-[#24231F]'
+            }`}
+          >
+            Kesempatan: {remainingTries}/{MAX_WRONG}
+          </span>
+        </div>
         <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
           {mpSession ? 'Rebutan Kelompok' : `Skor: ${score}`}
         </span>
@@ -134,25 +241,51 @@ function TebakKataGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
             {i + 1}. {c}
           </div>
         ))}
-        {clueCount < current.clues.length && (
+        {clueCount < current.clues.length && !revealedAnswer && (
           <button onClick={handleOpenClue} className="text-xs font-bold text-[#F4C66A] underline">
             + Buka Clue Berikutnya (-40 bonus)
           </button>
         )}
       </div>
-      {lastBanner && <p className="text-xs font-bold text-[#C96B45]">{lastBanner}</p>}
+
+      {revealedAnswer ? (
+        <div className="rounded-2xl bg-[#FDF4DC] border-2 border-[#C96B45]/50 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-extrabold text-[#A84824]">Salah 3x! Jawabannya adalah:</p>
+            <p className="text-lg font-black text-[#264A3D] tracking-wide mt-0.5">{revealedAnswer}</p>
+            <p className="text-[11px] font-semibold text-[#6A6357]">Otomatis lanjut ke soal berikutnya…</p>
+          </div>
+          {(!mpSession || revealedBy === currentUserId || mpSession.hostId === currentUserId) && (
+            <button
+              type="button"
+              onClick={advanceAfterReveal}
+              className="temu-btn-primary rounded-full px-4 py-2 text-xs font-bold"
+            >
+              Lanjut →
+            </button>
+          )}
+        </div>
+      ) : (
+        lastBanner && <p className="text-xs font-bold text-[#C96B45]">{lastBanner}</p>
+      )}
+
       <form onSubmit={handleGuess} className="flex gap-2">
         <input
           value={guess}
+          disabled={Boolean(revealedAnswer)}
           onChange={(e) => setGuess(e.target.value)}
           placeholder="Ketik tebakan katamu…"
-          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm font-bold"
+          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm font-bold disabled:opacity-50"
         />
-        <button type="submit" className="temu-btn-primary rounded-full px-5 py-2.5 text-xs font-bold">
+        <button
+          type="submit"
+          disabled={Boolean(revealedAnswer)}
+          className="temu-btn-primary rounded-full px-5 py-2.5 text-xs font-bold disabled:opacity-50"
+        >
           Tebak
         </button>
       </form>
-      {(!mpSession || mpSession.hostId === currentUserId) && (
+      {(!mpSession || mpSession.hostId === currentUserId) && !revealedAnswer && (
         <button onClick={handleSkip} className="text-xs font-semibold text-[#6A6357] underline">
           Lewati stage ini →
         </button>
@@ -893,8 +1026,9 @@ function TebakLaguGame({ onFinish, mpSession, sendMpAction, currentUserId, sessi
   );
 }
 
-// 9. TEBAK GAMBAR — Synchronized Rebus Visual Race
+// 9. TEBAK GAMBAR — Synchronized Rebus Visual Race, Fuzzy Matching & 3-Strike Reveal
 function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, sessionLength = 'medium', soloSeed }: GameComponentProps) {
+  const MAX_WRONG = 3;
   const effectiveLen = mpSession?.sessionLength ?? sessionLength;
   const mpSeed = getMpSeed(mpSession) ?? soloSeed;
   const count = getStageCount(effectiveLen, { short: 4, medium: 7, long: 12 });
@@ -902,17 +1036,64 @@ function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
   const [localIdx, setLocalIdx] = useSoloGameState<number>('rebus:idx', 0, !mpSession);
   const [input, setInput] = useState('');
   const [localShowHint, setLocalShowHint] = useSoloGameState<boolean>('rebus:hint', false, !mpSession);
+  const [localWrongCount, setLocalWrongCount] = useSoloGameState<number>('rebus:wrong', 0, !mpSession);
+  const [localRevealed, setLocalRevealed] = useState<string | null>(null);
   const [score, setScore] = useSoloGameState<number>('rebus:score', 0, !mpSession);
   const [err, setErr] = useState('');
+  const advancingStageRef = useRef<number | null>(null);
 
   const shared = getSharedMpState(mpSession);
   const idx = mpSession ? Math.min(shared.stageIdx, deck.length - 1) : localIdx;
   const showHint = mpSession ? Boolean(shared.data.showHint) : localShowHint;
+  const wrongCount = mpSession ? Math.max(0, Number(shared.data.wrongCount ?? 0)) : localWrongCount;
+  const revealedAnswer = mpSession ? String(shared.data.revealedAnswer ?? '') || null : localRevealed;
+  const revealedBy = mpSession ? String(shared.data.revealedBy ?? '') : currentUserId;
+  const lastBanner = mpSession ? String(shared.data.lastBanner ?? '') : err;
   const item = deck[idx];
+
+  const advanceAfterReveal = () => {
+    if (advancingStageRef.current === idx) return;
+    advancingStageRef.current = idx;
+    const isLast = idx + 1 >= deck.length;
+    setInput('');
+    if (mpSession && sendMpAction) {
+      void sendMpAction('sync-state', {
+        advanceStage: !isLast,
+        resetData: {
+          showHint: false,
+          wrongCount: 0,
+          revealedAnswer: '',
+          revealedBy: '',
+          lastBanner: `Jawaban soal sebelumnya: ${item.answer}`,
+        },
+        finish: isLast,
+      });
+      return;
+    }
+    setLocalRevealed(null);
+    setLocalWrongCount(0);
+    setLocalShowHint(false);
+    setErr(`Jawaban soal sebelumnya: ${item.answer}`);
+    if (isLast) onFinish(score, `Tebak gambar selesai! Skor: ${score}`, score >= 160);
+    else setLocalIdx((i) => i + 1);
+  };
+
+  useEffect(() => {
+    advancingStageRef.current = null;
+  }, [idx]);
+
+  useEffect(() => {
+    if (!revealedAnswer) return;
+    if (mpSession && revealedBy !== currentUserId && mpSession.hostId !== currentUserId) return;
+    const t = window.setTimeout(() => advanceAfterReveal(), 2200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealedAnswer, idx]);
 
   const check = (e: React.FormEvent) => {
     e.preventDefault();
-    if (input.trim().toUpperCase() === item.answer) {
+    if (!input.trim() || revealedAnswer) return;
+    if (isAnswerMatch(input, item.answer)) {
       const pts = showHint ? 80 : 120;
       setInput('');
       setErr('');
@@ -922,7 +1103,13 @@ function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
         void sendMpAction('sync-state', {
           scoreDelta: pts,
           advanceStage: !isLast,
-          resetData: { showHint: false },
+          resetData: {
+            showHint: false,
+            wrongCount: 0,
+            revealedAnswer: '',
+            revealedBy: '',
+            lastBanner: `Benar! (${item.answer}) +${pts}`,
+          },
           finish: isLast,
         });
         return;
@@ -930,18 +1117,59 @@ function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
       const next = score + pts;
       setScore(next);
       setLocalShowHint(false);
+      setLocalWrongCount(0);
+      setErr(`Tepat! (${item.answer}) +${pts} poin`);
       if (idx + 1 >= deck.length) onFinish(next, `Semua ${deck.length} stage Tebak Gambar terpecahkan! Skor: ${next}`, true);
       else setLocalIdx((i) => i + 1);
     } else {
       playSfx('wrong', 0.7);
-      setErr('Belum tepat — perhatikan gabungan ikonnya!');
+      const nextWrong = wrongCount + 1;
+      if (nextWrong >= MAX_WRONG) {
+        setInput('');
+        if (mpSession && sendMpAction) {
+          void sendMpAction('sync-state', {
+            patch: {
+              wrongCount: nextWrong,
+              revealedAnswer: item.answer,
+              revealedBy: currentUserId,
+              lastBanner: `3x salah! Jawabannya adalah ${item.answer}.`,
+            },
+          });
+        } else {
+          setLocalWrongCount(nextWrong);
+          setLocalRevealed(item.answer);
+          setErr('');
+        }
+      } else {
+        const rem = MAX_WRONG - nextWrong;
+        const msgText = `Belum tepat! (Salah ${nextWrong}/${MAX_WRONG} · sisa ${rem} kesempatan) — perhatikan gabungan ikonnya.`;
+        if (mpSession && sendMpAction) {
+          void sendMpAction('sync-state', { patch: { wrongCount: nextWrong, lastBanner: msgText } });
+        } else {
+          setLocalWrongCount(nextWrong);
+          setErr(msgText);
+        }
+      }
     }
   };
 
+  const remainingTries = Math.max(0, MAX_WRONG - wrongCount);
+
   return (
     <div className="space-y-4 text-center">
-      <div className="flex justify-between text-xs font-extrabold">
-        <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-[#FDF4DC] px-3.5 py-1">Stage {idx + 1}/{deck.length}</span>
+          <span
+            className={`rounded-full px-3 py-1 border ${
+              remainingTries <= 1
+                ? 'bg-[#FCE8E6] border-[#C96B45]/40 text-[#A84824]'
+                : 'bg-white border-[#24231F]/15 text-[#24231F]'
+            }`}
+          >
+            Kesempatan: {remainingTries}/{MAX_WRONG}
+          </span>
+        </div>
         <span className="rounded-full bg-[#264A3D] text-[#FFFDF9] px-3.5 py-1">
           {mpSession ? 'Rebutan Cepat' : `Skor ${score}`}
         </span>
@@ -951,45 +1179,84 @@ function TebakGambarGame({ onFinish, mpSession, sendMpAction, currentUserId, ses
         {showHint ? (
           <p className="mt-3 text-xs font-bold text-[#264A3D]">Hint: {item.hint}</p>
         ) : (
-          <button
-            onClick={() => {
-              if (mpSession && sendMpAction) void sendMpAction('sync-state', { patch: { showHint: true } });
-              else setLocalShowHint(true);
-            }}
-            className="mt-3 text-xs font-bold text-[#C96B45] underline"
-          >
-            Buka Hint (-40 poin)
-          </button>
+          !revealedAnswer && (
+            <button
+              onClick={() => {
+                if (mpSession && sendMpAction) void sendMpAction('sync-state', { patch: { showHint: true } });
+                else setLocalShowHint(true);
+              }}
+              className="mt-3 text-xs font-bold text-[#C96B45] underline"
+            >
+              Buka Hint (-40 poin)
+            </button>
+          )
         )}
       </div>
-      {err && <p className="text-xs font-bold text-[#C96B45]">{err}</p>}
+
+      {revealedAnswer ? (
+        <div className="rounded-2xl bg-[#FDF4DC] border-2 border-[#C96B45]/50 p-4 text-left flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-extrabold text-[#A84824]">Salah 3x! Jawabannya adalah:</p>
+            <p className="text-lg font-black text-[#264A3D] tracking-wide mt-0.5">{revealedAnswer}</p>
+            <p className="text-[11px] font-semibold text-[#6A6357]">Otomatis lanjut ke soal berikutnya…</p>
+          </div>
+          {(!mpSession || revealedBy === currentUserId || mpSession.hostId === currentUserId) && (
+            <button
+              type="button"
+              onClick={advanceAfterReveal}
+              className="temu-btn-primary rounded-full px-4 py-2 text-xs font-bold"
+            >
+              Lanjut →
+            </button>
+          )}
+        </div>
+      ) : (
+        lastBanner && <p className="text-xs font-bold text-[#C96B45]">{lastBanner}</p>
+      )}
+
       <form onSubmit={check} className="flex gap-2">
         <input
           value={input}
+          disabled={Boolean(revealedAnswer)}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Tulis frasa jawaban…"
-          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm font-bold uppercase"
+          className="flex-1 rounded-xl bg-white border border-[#24231F]/20 px-3.5 py-2.5 text-sm font-bold uppercase disabled:opacity-50"
         />
-        <button type="submit" className="temu-btn-primary rounded-full px-5 text-xs font-bold">
+        <button
+          type="submit"
+          disabled={Boolean(revealedAnswer)}
+          className="temu-btn-primary rounded-full px-5 text-xs font-bold disabled:opacity-50"
+        >
           Cek
         </button>
       </form>
-      {(!mpSession || mpSession.hostId === currentUserId) && (
+      {(!mpSession || mpSession.hostId === currentUserId) && !revealedAnswer && (
         <button
           onClick={() => {
             setErr('');
+            setLocalRevealed(null);
+            setLocalWrongCount(0);
             if (mpSession && sendMpAction) {
               const isLast = idx + 1 >= deck.length;
               void sendMpAction('sync-state', {
                 advanceStage: !isLast,
-                resetData: { showHint: false },
+                resetData: {
+                  showHint: false,
+                  wrongCount: 0,
+                  revealedAnswer: '',
+                  revealedBy: '',
+                  lastBanner: `Stage dilewati — jawaban: ${item.answer}`,
+                },
                 finish: isLast,
               });
               return;
             }
             setLocalShowHint(false);
             if (idx + 1 >= deck.length) onFinish(score, `Tebak gambar selesai! Skor: ${score}`, score >= 160);
-            else setLocalIdx((i) => i + 1);
+            else {
+              setErr(`Jawaban sebelumnya: ${item.answer}`);
+              setLocalIdx((i) => i + 1);
+            }
           }}
           className="text-xs text-[#6A6357] underline font-semibold"
         >

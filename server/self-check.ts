@@ -6,6 +6,7 @@ import { AuthoritativeGameEngine } from './gameEngine.ts';
 import { RateLimiter } from './rateLimiter.ts';
 import { createTemuServer, isLiveKitConfigured } from './index.ts';
 import { pickFreshDeck } from '../src/games/gameUtils.ts';
+import { isAnswerMatch } from '../shared/answerMatch.ts';
 
 async function runChecks() {
   console.log('Running TEMU authoritative server self-checks...');
@@ -153,6 +154,21 @@ async function runChecks() {
   assert.equal(drawRes.session?.turnUserId, 'u2', 'Drawing card must pass turn to player 2');
   const hand1After = (engine.getSecretForPlayer(unoS.sessionId, 'u1').hand as { id: string }[]) ?? [];
   assert.equal(hand1After.length, 8, 'Player 1 hand size must increase to 8 after drawing');
+
+  // 3e. Fuzzy Indonesian answer matching (Tebak Kata, Tebak Gambar, Gambar & Tebak)
+  assert.equal(isAnswerMatch('layangan', 'LAYANG-LAYANG'), true, 'layangan must match LAYANG-LAYANG');
+  assert.equal(isAnswerMatch('layang layang', 'LAYANG-LAYANG'), true, 'layang layang without hyphen must match');
+  assert.equal(isAnswerMatch('layang2', 'LAYANG-LAYANG'), true, 'layang2 shorthand must match');
+  assert.equal(isAnswerMatch('layanglayang', 'LAYANG-LAYANG'), true, 'layanglayang without spaces must match');
+  assert.equal(isAnswerMatch('terang bulan', 'MARTABAK MANIS'), true, 'terang bulan alias must match MARTABAK MANIS');
+  assert.equal(isAnswerMatch('es dawet', 'ES CENDOL'), true, 'es dawet alias must match ES CENDOL');
+  assert.equal(isAnswerMatch('sendal jepit', 'SANDAL JEPIT'), true, 'sendal jepit spelling variant must match');
+  assert.equal(isAnswerMatch('kaki 5', 'KAKI LIMA'), true, 'kaki 5 digit variant must match KAKI LIMA');
+  assert.equal(isAnswerMatch('angkringn', 'ANGKRINGAN'), true, 'minor 1-char typo must match');
+  assert.equal(isAnswerMatch('teh es', 'ES TEH'), true, 'swapped word order must match');
+  assert.equal(isAnswerMatch('nasi', 'NASI PADANG'), false, 'partial generic word must not match');
+  assert.equal(isAnswerMatch('batagor', 'SEBLAK'), false, 'unrelated word must not match');
+  assert.equal(isAnswerMatch('', 'OJOL'), false, 'empty guess must not match');
 
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
