@@ -258,7 +258,8 @@ export type GameId =
   | 'tebak-daerah'
   | 'virtual-nongkrong'
   | 'bikin-cerita-bareng'
-  | 'kartu-satu';
+  | 'kartu-satu'
+  | 'catur-nusantara';
 
 export interface GameMeta {
   id: GameId;

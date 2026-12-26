@@ -77,6 +77,40 @@ export const GameIllustration = React.memo(function GameIllustration({
 
   const renderArt = () => {
     switch (gameId) {
+      // 0a. CATUR NUSANTARA — Luxury 3D chessboard corner + royal King & cute Knight
+      case 'catur-nusantara':
+        return (
+          <g>
+            {/* 3D Tilted Chessboard Base */}
+            <polygon points="22,72 80,44 138,72 80,100" fill="#4E341E" stroke="#24231F" strokeWidth="2.2" strokeLinejoin="round" />
+            <polygon points="22,72 80,100 80,106 22,78" fill="#2E1E10" stroke="#24231F" strokeWidth="1.8" strokeLinejoin="round" />
+            <polygon points="138,72 80,100 80,106 138,78" fill="#1F1309" stroke="#24231F" strokeWidth="1.8" strokeLinejoin="round" />
+            {/* Checkered top tiles */}
+            <polygon points="80,48 106,61 80,74 54,61" fill="#FFF7E8" />
+            <polygon points="54,61 80,74 54,87 28,74" fill="#264A3D" />
+            <polygon points="106,61 132,74 106,87 80,74" fill="#264A3D" />
+            <polygon points="80,74 106,87 80,98 54,87" fill="#FFF7E8" />
+            {/* White King (Left) */}
+            <g transform="translate(56, 36)">
+              <ellipse cx="0" cy="36" rx="14" ry="5" fill="#FFFDF8" stroke="#24231F" strokeWidth="2" />
+              <path d="M-10 35 L-7 16 H7 L10 35 Z" fill="#FFFDF8" stroke="#24231F" strokeWidth="2" />
+              <circle cx="0" cy="12" r="9" fill="#FFFDF8" stroke="#24231F" strokeWidth="2" />
+              <path d="M0 -4 V4 M-4 0 H4" stroke="#D9962B" strokeWidth="2.8" strokeLinecap="round" />
+              <CuteFace cx={0} cy={13} scale={0.62} mood="happy" />
+            </g>
+            {/* Dark Emerald/Gold Queen-Knight (Right) */}
+            <g transform="translate(103, 40)">
+              <ellipse cx="0" cy="34" rx="13" ry="4.5" fill="#24231F" stroke="#F4C66A" strokeWidth="1.6" />
+              <path d="M-9 33 L-6 15 H6 L9 33 Z" fill="#24231F" stroke="#F4C66A" strokeWidth="1.6" />
+              <polygon points="-10,15 -13,4 -4,10 0,1 4,10 13,4 10,15" fill="#264A3D" stroke="#F4C66A" strokeWidth="1.6" strokeLinejoin="round" />
+              <circle cx="0" cy="0" r="2.4" fill="#F4C66A" />
+              <circle cx="-4" cy="21" r="1.6" fill="#F4C66A" />
+              <circle cx="4" cy="21" r="1.6" fill="#F4C66A" />
+              <path d="M-3 25 Q0 28 3 25" stroke="#F4C66A" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+            </g>
+          </g>
+        );
+
       // 0. KARTU SATU — Fanned colorful UNO-style cards with cute face & +4 sparkle
       case 'kartu-satu':
         return (

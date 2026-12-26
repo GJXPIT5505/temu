@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { AuthoritativeGameSession, GameId, GamePlayerState, SessionLength } from '../shared/types.ts';
 import { isAnswerMatch } from '../shared/answerMatch.ts';
+import { applyChessMove, createInitialChessState, type ChessState } from '../shared/chessEngine.ts';
 import { DRAW_WORDS_ID, IMPOSTOR_PAIRS_ID, QUIZ_NUSANTARA_POOL } from '../src/games/gameDecks.ts';
 
 export type UnoColor = 'red' | 'yellow' | 'green' | 'blue' | 'wild';
@@ -423,6 +424,18 @@ export class AuthoritativeGameEngine {
         calledSatu: {} as Record<string, boolean>,
         lastAction: `Kartu dibagikan! Giliran ${internal.pub.players[0].displayName}.`,
         winnerId: null as string | null,
+      };
+    } else if (gameId === 'catur-nusantara') {
+      const whiteUserId = internal.pub.players[0].userId;
+      const blackUserId = internal.pub.players[1]?.userId ?? null;
+      const chess = createInitialChessState();
+      internal.pub.turnUserId = whiteUserId;
+      internal.pub.state = {
+        seed,
+        whiteUserId,
+        blackUserId,
+        chess,
+        drawOfferBy: null as string | null,
       };
     } else {
       internal.pub.turnUserId = internal.pub.players[0].userId;
@@ -879,6 +892,96 @@ export class AuthoritativeGameEngine {
         internal.pub.turnUserId = players[nxt].userId;
         st.lastAction = `${player.displayName} main kartu${effectMsg} Giliran ${players[nxt].displayName}.`;
         return { session: this.getSanitizedSession(sessionId)!, secretsUpdated: true };
+      }
+    }
+
+    // 5c. CATUR NUSANTARA (Authoritative 100% Legal Chess Engine)
+    if (gameId === 'catur-nusantara') {
+      const st = internal.pub.state as {
+        whiteUserId: string;
+        blackUserId: string | null;
+        chess: ChessState;
+        drawOfferBy: string | null;
+      };
+      const isWhitePlayer = userId === st.whiteUserId;
+      const isBlackPlayer = st.blackUserId ? userId === st.blackUserId : isWhitePlayer;
+
+      if (action.type === 'resign') {
+        if (!isWhitePlayer && !isBlackPlayer) {
+          return { error: 'Hanya pemain aktif yang bisa menyerah.' };
+        }
+        const winnerColor = isWhitePlayer && (!isBlackPlayer || st.chess.turn === 'w') ? 'b' : 'w';
+        const winnerId = winnerColor === 'w' ? st.whiteUserId : st.blackUserId;
+        st.chess = {
+          ...st.chess,
+          status: 'checkmate',
+          winner: winnerColor,
+          statusReason: `${player.displayName} menyerah! ${winnerColor === 'w' ? 'Putih' : 'Hitam'} menang.`,
+        };
+        if (winnerId) {
+          const wp = internal.pub.players.find((p) => p.userId === winnerId);
+          if (wp) wp.score += 250;
+        }
+        internal.pub.status = 'results';
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (action.type === 'offer-draw') {
+        if (!isWhitePlayer && !isBlackPlayer) return { error: 'Penonton tidak bisa menawarkan seri.' };
+        if (st.drawOfferBy && st.drawOfferBy !== userId) {
+          st.chess = {
+            ...st.chess,
+            status: 'draw',
+            winner: 'draw',
+            statusReason: 'SERI disepakati bersama oleh kedua pemain!',
+          };
+          internal.pub.players.forEach((p) => {
+            if (p.userId === st.whiteUserId || p.userId === st.blackUserId) p.score += 150;
+          });
+          internal.pub.status = 'results';
+        } else {
+          st.drawOfferBy = userId;
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (action.type === 'move') {
+        const expectedUserId = st.chess.turn === 'w' ? st.whiteUserId : st.blackUserId ?? st.whiteUserId;
+        if (userId !== expectedUserId) {
+          return { error: 'Bukan giliranmu melangkah.' };
+        }
+        const from = Number(action.payload?.from);
+        const to = Number(action.payload?.to);
+        const rawPromo = String(action.payload?.promotion ?? 'q');
+        const promotion: 'q' | 'r' | 'b' | 'n' =
+          rawPromo === 'r' || rawPromo === 'b' || rawPromo === 'n' ? rawPromo : 'q';
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > 63 || to < 0 || to > 63) {
+          return { error: 'Koordinat langkah tidak valid.' };
+        }
+        const res = applyChessMove(st.chess, from, to, promotion);
+        if ('error' in res) return { error: res.error };
+
+        st.chess = res.state;
+        st.drawOfferBy = null;
+        internal.pub.round = st.chess.fullmoveNumber;
+        internal.pub.turnUserId = st.chess.turn === 'w' ? st.whiteUserId : st.blackUserId ?? st.whiteUserId;
+
+        if (st.chess.status === 'checkmate' || st.chess.status === 'stalemate' || st.chess.status === 'draw') {
+          if (st.chess.winner === 'draw') {
+            internal.pub.players.forEach((p) => {
+              if (p.userId === st.whiteUserId || p.userId === st.blackUserId) p.score += 150;
+            });
+          } else {
+            const winId = st.chess.winner === 'w' ? st.whiteUserId : st.blackUserId;
+            const loseId = st.chess.winner === 'w' ? st.blackUserId : st.whiteUserId;
+            const wp = internal.pub.players.find((p) => p.userId === winId);
+            const lp = internal.pub.players.find((p) => p.userId === loseId);
+            if (wp) wp.score += 300;
+            if (lp && lp.userId !== wp?.userId) lp.score += 50;
+          }
+          internal.pub.status = 'results';
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
       }
     }
 

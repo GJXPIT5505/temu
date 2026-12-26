@@ -8,7 +8,27 @@ export const GAME_CATEGORIES: GameCategory[] = [
 ];
 
 export const GAMES_CATALOG: GameMeta[] = [
-  // ===================== PARTY GAMES (1-11) =====================
+  // ===================== PARTY GAMES (1-12) =====================
+  {
+    id: 'catur-nusantara',
+    title: 'Catur Nusantara',
+    category: 'Party Games',
+    tagline: 'Duel catur 3D elegan! Lawan AI pintar atau adu taktik real-time bareng teman.',
+    description:
+      'Permainan catur klasik 8×8 penuh strategi dengan papan kayu 3D mewah! Lengkap dengan aturan resmi Rokade (Castling), En Passant, Promosi Pion, indikator Skak & Skakmat, mode Solo vs Bot (Santai / Menantang / Master), serta Multiplayer Otoritatif.',
+    instructions: [
+      'Ketuk bidakmu untuk melihat semua petak langkah legal (titik hijau) & target makan (lingkar terakota).',
+      'Mendukung Rokade (geser Raja 2 petak ke arah Benteng), En Passant, dan Promosi Pion saat mencapai baris akhir.',
+      'Di mode Solo, panjang sesi menentukan level AI (Cepat = Santai, Sedang = Menantang, Panjang = Master).',
+    ],
+    minPlayers: 1,
+    maxPlayers: 2,
+    durationLabel: '5-20 mnt',
+    accent: 'forest',
+    badge: 'BARU · Catur 3D',
+    supportsMultiplayer: true,
+    featured: true,
+  },
   {
     id: 'kartu-satu',
     title: 'Kartu SATU',

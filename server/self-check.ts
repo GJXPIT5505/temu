@@ -7,6 +7,12 @@ import { RateLimiter } from './rateLimiter.ts';
 import { createTemuServer, isLiveKitConfigured } from './index.ts';
 import { pickFreshDeck } from '../src/games/gameUtils.ts';
 import { isAnswerMatch } from '../shared/answerMatch.ts';
+import {
+  applyChessMove,
+  chooseBestChessMove,
+  createInitialChessState,
+  squareToIndex,
+} from '../shared/chessEngine.ts';
 
 async function runChecks() {
   console.log('Running TEMU authoritative server self-checks...');
@@ -169,6 +175,52 @@ async function runChecks() {
   assert.equal(isAnswerMatch('nasi', 'NASI PADANG'), false, 'partial generic word must not match');
   assert.equal(isAnswerMatch('batagor', 'SEBLAK'), false, 'unrelated word must not match');
   assert.equal(isAnswerMatch('', 'OJOL'), false, 'empty guess must not match');
+
+  // 3f. Catur Nusantara (Legal chess engine, Fool's Mate checkmate, AI bot & MP server validation)
+  let cState = createInitialChessState();
+  for (const [f, t] of [
+    ['f2', 'f3'],
+    ['e7', 'e5'],
+    ['g2', 'g4'],
+    ['d8', 'h4'],
+  ] as const) {
+    const r = applyChessMove(cState, squareToIndex(f), squareToIndex(t));
+    assert.ok(!('error' in r), `Fool's Mate move ${f}-${t} must be legal`);
+    cState = r.state;
+  }
+  assert.equal(cState.status, 'checkmate', "Fool's Mate must trigger checkmate");
+  assert.equal(cState.winner, 'b', "Black must win Fool's Mate");
+
+  const aiStart = createInitialChessState();
+  const botMove = chooseBestChessMove(aiStart, 'medium');
+  assert.ok(botMove !== null, 'Chess AI must return a legal opening move');
+  const afterBot = applyChessMove(aiStart, botMove!.from, botMove!.to, botMove!.promotion ?? 'q');
+  assert.ok(!('error' in afterBot), 'Chess AI chosen move must be legal');
+
+  const chessS = engine.createSession('catur-nusantara', {
+    userId: 'cw',
+    displayName: 'Putih',
+    avatarSeed: 'cw',
+    avatarColor: '#264A3D',
+  });
+  engine.joinSession(chessS.code, { userId: 'cb', displayName: 'Hitam', avatarSeed: 'cb', avatarColor: '#C96B45' });
+  const startedChess = engine.startSession(chessS.sessionId, 'cw');
+  assert.equal(startedChess.session?.turnUserId, 'cw', 'White starts first in Catur Nusantara');
+  const blackTooEarly = engine.handleAction(chessS.sessionId, 'cb', {
+    type: 'move',
+    payload: { from: squareToIndex('e7'), to: squareToIndex('e5') },
+  });
+  assert.ok(blackTooEarly.error, 'Black must not move on White turn');
+  const illegalMove = engine.handleAction(chessS.sessionId, 'cw', {
+    type: 'move',
+    payload: { from: squareToIndex('e2'), to: squareToIndex('e5') },
+  });
+  assert.ok(illegalMove.error, 'Pawn jumping 3 squares must be rejected by server');
+  const goodOpen = engine.handleAction(chessS.sessionId, 'cw', {
+    type: 'move',
+    payload: { from: squareToIndex('e2'), to: squareToIndex('e4') },
+  });
+  assert.equal(goodOpen.session?.turnUserId, 'cb', 'Valid White e2-e4 move must pass turn to Black');
 
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
