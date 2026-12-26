@@ -268,7 +268,30 @@ async function runChecks() {
     type: 'guest-input',
     payload: { dx: -1, dy: 0.5, sprint: true, action: 'shoot', seq: 1 },
   });
-  assert.ok(!gIn.error && (gIn.session?.state.guestInput as { seq: number }).seq === 1, 'Guest input must sync');
+  const gMove = engine.handleAction(bolaS.sessionId, 'bk2', {
+    type: 'guest-input',
+    payload: { dx: -0.5, dy: 0, sprint: false, action: null, seq: 2 },
+  });
+  const giAfterMove = gMove.session?.state.guestInput as { action: string | null; actionSeq: number; seq: number };
+  assert.ok(!gIn.error && giAfterMove.seq === 2, 'Guest input must sync');
+  assert.equal(giAfterMove.action, 'shoot', 'Movement-only tick must NOT clobber unprocessed Guest button action');
+  assert.equal(giAfterMove.actionSeq, 1, 'actionSeq must stay monotonic across movement ticks');
+
+  // Verify late-join friend auto-binds to awayUserId
+  const bolaLate = engine.createSession('bola-kampung', {
+    userId: 'bkl1',
+    displayName: 'Host Late',
+    avatarSeed: 'bkl1',
+    avatarColor: '#1E824C',
+  });
+  engine.startSession(bolaLate.sessionId, 'bkl1');
+  const lateJoinRes = engine.joinSession(bolaLate.code, {
+    userId: 'bkl2',
+    displayName: 'Teman Telat',
+    avatarSeed: 'bkl2',
+    avatarColor: '#F4C21D',
+  });
+  assert.equal(lateJoinRes.session?.state.awayUserId, 'bkl2', 'Late-joining friend must auto-bind as Away team');
   const syncGoal = engine.handleAction(bolaS.sessionId, 'bk1', {
     type: 'sync-match',
     payload: { homeGoals: 2, awayGoals: 1, finish: true },

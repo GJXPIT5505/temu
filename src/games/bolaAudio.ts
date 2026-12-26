@@ -1,6 +1,7 @@
 // Real recorded football SFX manager for Main Bola Kampung 3D.
-// Uses bundled royalty-free MP3s in /sfx/bola/ with pooled zero-latency playback
-// and graceful fallback to synthesized WebAudio if offline/blocked.
+// Uses bundled royalty-free MP3s in /sfx/bola/ with pooled zero-latency playback,
+// strict session lifecycle (stopAll on match end/exit so ZERO audio leaks!),
+// and graceful fallback to synthesized WebAudio if blocked.
 
 import { playSfx } from './soundSynth';
 
@@ -22,6 +23,12 @@ class BolaAudioManager {
   private cursors = new Map<BolaSfxKey, number>();
   private ambient: HTMLAudioElement | null = null;
   private muted = false;
+  private sessionActive = false;
+
+  startSession() {
+    this.sessionActive = true;
+    this.preload();
+  }
 
   preload() {
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
@@ -43,6 +50,18 @@ class BolaAudioManager {
     if (this.ambient) {
       this.ambient.muted = m;
     }
+    if (m) {
+      for (const list of this.pools.values()) {
+        for (const el of list) {
+          try {
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
   }
 
   isMuted() {
@@ -50,7 +69,7 @@ class BolaAudioManager {
   }
 
   play(key: BolaSfxKey, volume = 0.78) {
-    if (this.muted || typeof window === 'undefined') return;
+    if (!this.sessionActive || this.muted || typeof window === 'undefined') return;
     this.preload();
     const pool = this.pools.get(key);
     if (!pool || pool.length === 0) {
@@ -67,17 +86,19 @@ class BolaAudioManager {
       const p = el.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
-          // Fallback to WebAudio synth if browser autoplay policy blocks HTMLAudio
+          if (!this.sessionActive || this.muted) return;
           playSfx(key === 'goal-cheer' ? 'win' : key === 'jurus' ? 'glass' : 'drop', volume * 0.75);
         });
       }
     } catch {
-      playSfx('drop', volume * 0.75);
+      if (this.sessionActive && !this.muted) {
+        playSfx('drop', volume * 0.75);
+      }
     }
   }
 
   startAmbient(volume = 0.14) {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    if (!this.sessionActive || typeof window === 'undefined' || typeof Audio === 'undefined') return;
     if (!this.ambient) {
       this.ambient = new Audio('/sfx/bola/crowd-ambient.mp3');
       this.ambient.loop = true;
@@ -88,6 +109,20 @@ class BolaAudioManager {
     this.ambient.play().catch(() => {});
   }
 
+  pauseAmbient() {
+    if (!this.ambient) return;
+    try {
+      this.ambient.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  resumeAmbient() {
+    if (!this.sessionActive || !this.ambient || this.muted) return;
+    this.ambient.play().catch(() => {});
+  }
+
   stopAmbient() {
     if (!this.ambient) return;
     try {
@@ -95,6 +130,22 @@ class BolaAudioManager {
       this.ambient.currentTime = 0;
     } catch {
       // ignore
+    }
+  }
+
+  /** Immediately silences ambient loop AND all playing SFX clips (called on match end / unmount). */
+  stopAll() {
+    this.sessionActive = false;
+    this.stopAmbient();
+    for (const list of this.pools.values()) {
+      for (const el of list) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 }

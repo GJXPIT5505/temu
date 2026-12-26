@@ -201,26 +201,38 @@ export const JURUS_SPESIAL_LIST: JurusSpec[] = [
   },
 ];
 
-export const JEDA_LUCU_EVENTS = [
+export type JedaCutsceneKind = 'es-teh' | 'ayam-lewat' | 'genteng' | 'tahu-bulat';
+
+export const JEDA_LUCU_EVENTS: {
+  kind: JedaCutsceneKind;
+  title: string;
+  subtitle: (name: string) => string;
+  emoji: string;
+  stall: string;
+}[] = [
   {
+    kind: 'es-teh',
     title: 'PEMAIN KEHAUSAN!',
     subtitle: (name: string) => `${name} jongkok beli Es Teh Solo plastikan dulu di pinggir lapangan`,
     emoji: '🧋',
     stall: 'ES TEH SOLO',
   },
   {
+    kind: 'ayam-lewat',
     title: 'AYAM BU RT LEWAT!',
     subtitle: () => 'Wasit meniup peluit sebentar — rombongan ayam kampung menyeberang kotak penalti',
     emoji: '🐔',
     stall: 'LAPANGAN KAMPUNG',
   },
   {
+    kind: 'genteng',
     title: 'BOLA NYANGKUT DI GENTENG!',
     subtitle: (name: string) => `${name} pinjam galah bambu Pak RT buat nurunin bola dulu`,
     emoji: '🏠',
     stall: 'RUMAH PAK RT',
   },
   {
+    kind: 'tahu-bulat',
     title: 'TAHU BULAT LEWAT!',
     subtitle: () => '"Tahu bulat digoreng dadakan lima ratusan!" — pemain sempat melirik gerobak sebentar',
     emoji: '🚐',

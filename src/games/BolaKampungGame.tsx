@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Pause, Play, Sparkles, Volume2, VolumeX, Zap, Shuffle } from 'lucide-react';
 import type { GameComponentProps } from './ArcadeGames';
 import { playSfx, playTone } from './soundSynth';
-import { bolaAudio } from './bolaAudio';
-import type { BolaKampung3DWorld, CameraMode3D } from './BolaKampung3DScene';
+import { bolaAudio, type BolaSfxKey } from './bolaAudio';
+import type { BolaKampung3DWorld, CameraMode3D, JedaCutscene3D } from './BolaKampung3DScene';
 import {
   DIFFICULTY_META,
   GOAL_STYLE_META,
@@ -13,6 +13,7 @@ import {
   WEATHER_META,
   type BolaDifficulty,
   type GoalStyleId,
+  type JedaCutsceneKind,
   type JurusSpec,
   type KampungTeam,
   type WeatherId,
@@ -98,7 +99,40 @@ interface HudSnapshot {
   chargePct: number;
   goalBanner: { scorer: string; teamName: string; minute: number } | null;
   jurusBanner: { text: string; emoji: string; color: string } | null;
-  jedaLucu: { title: string; subtitle: string; emoji: string; stall: string } | null;
+  jedaLucu: { kind: JedaCutsceneKind; title: string; subtitle: string; emoji: string; stall: string } | null;
+}
+
+interface MpSnapshotPayload {
+  ball: { x: number; y: number; z: number; vx: number; vy: number; jurusId: string | null };
+  players: {
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    f: number;
+    w: number;
+    k: number;
+    sk: number;
+    st: number;
+    dt: number;
+    dd: number;
+  }[];
+  critters: { kind: 'chicken' | 'duck'; x: number; y: number; vx: number; vy: number; hop: number; color: string }[];
+  homeGoals: number;
+  awayGoals: number;
+  minute: number;
+  homeCtrlId: string;
+  awayCtrlId: string;
+  awayEnergy: number;
+  awayStamina: number;
+  awayJurusIdx: number;
+  goalBanner: HudSnapshot['goalBanner'];
+  jurusBanner: HudSnapshot['jurusBanner'];
+  jedaLucu: HudSnapshot['jedaLucu'];
+  jedaCutscene: JedaCutscene3D | null;
+  sfxEvent: { key: BolaSfxKey; vol: number; seq: number } | null;
 }
 
 function createTeamPlayers(homeTeam: KampungTeam, awayTeam: KampungTeam): SimPlayer[] {
@@ -247,23 +281,26 @@ export function BolaKampungGame({
     | {
         homeUserId?: string;
         awayUserId?: string | null;
-        guestInput?: { dx: number; dy: number; sprint: boolean; action: string | null; seq: number };
-        snapshot?: {
-          ball: { x: number; y: number; z: number; jurusId: string | null };
-          players: { id: string; x: number; y: number; z: number; f: number; w: number }[];
-          homeGoals: number;
-          awayGoals: number;
-          minute: number;
-          homeCtrlId: string;
-          awayCtrlId: string;
-          goalBanner: HudSnapshot['goalBanner'];
-          jurusBanner: HudSnapshot['jurusBanner'];
-        } | null;
+        guestInput?: {
+          dx: number;
+          dy: number;
+          sprint: boolean;
+          action: string | null;
+          actionSeq?: number;
+          seq: number;
+        };
+        snapshot?: MpSnapshotPayload | null;
       }
     | undefined;
 
+  const mpSessionId = mpSession?.sessionId ?? null;
   const isMpGuest = Boolean(mpSession && mpRaw?.awayUserId && currentUserId === mpRaw.awayUserId);
   const isMpHost = Boolean(mpSession && !isMpGuest);
+  const homePlayerLabel =
+    mpSession?.players.find((p) => p.userId === mpRaw?.homeUserId)?.displayName ?? homeTeam.shortName;
+  const awayPlayerLabel =
+    (mpRaw?.awayUserId ? mpSession?.players.find((p) => p.userId === mpRaw.awayUserId)?.displayName : null) ??
+    awayTeam.shortName;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const keysRef = useRef<Record<string, boolean>>({});
@@ -275,18 +312,38 @@ export function BolaKampungGame({
   const jedaResumeRef = useRef(false);
   const pausedRef = useRef(false);
   const cameraModeRef = useRef<CameraMode3D>('tv');
-  const guestInputRef = useRef<{ dx: number; dy: number; sprint: boolean; action: string | null; seq: number }>({
+  const guestInputRef = useRef<{
+    dx: number;
+    dy: number;
+    sprint: boolean;
+    action: string | null;
+    actionSeq: number;
+    seq: number;
+  }>({
     dx: 0,
     dy: 0,
     sprint: false,
     action: null,
+    actionSeq: 0,
     seq: 0,
   });
-  const lastGuestSeqProcessedRef = useRef(0);
-  const remoteSnapshotRef = useRef(mpRaw?.snapshot ?? null);
+  const lastGuestActionSeqProcessedRef = useRef(0);
+  const lastGuestSfxSeqPlayedRef = useRef(0);
+  const remoteSnapshotRef = useRef<MpSnapshotPayload | null>(mpRaw?.snapshot ?? null);
+
+  // Refs for callbacks & live MP flags so Three.js WebGL NEVER resets on every MP state broadcast!
+  const hasMpGuestRef = useRef(Boolean(mpSession && mpRaw?.awayUserId));
+  const isMpGuestRef = useRef(isMpGuest);
+  const isMpHostRef = useRef(isMpHost);
+  const sendMpActionRef = useRef(sendMpAction);
+  const onFinishRef = useRef(onFinish);
+  const onScoreUpdateRef = useRef(onScoreUpdate);
+  const guestSeqCounterRef = useRef(0);
 
   useEffect(() => {
     pausedRef.current = paused;
+    if (paused) bolaAudio.pauseAmbient();
+    else bolaAudio.resumeAmbient();
   }, [paused]);
 
   useEffect(() => {
@@ -294,9 +351,66 @@ export function BolaKampungGame({
   }, [cameraMode]);
 
   useEffect(() => {
-    if (mpRaw?.guestInput) guestInputRef.current = mpRaw.guestInput;
+    hasMpGuestRef.current = Boolean(mpSession && mpRaw?.awayUserId);
+    isMpGuestRef.current = isMpGuest;
+    isMpHostRef.current = isMpHost;
+    sendMpActionRef.current = sendMpAction;
+    onFinishRef.current = onFinish;
+    onScoreUpdateRef.current = onScoreUpdate;
+  }, [mpSession, mpRaw?.awayUserId, isMpGuest, isMpHost, sendMpAction, onFinish, onScoreUpdate]);
+
+  useEffect(() => {
+    if (mpRaw?.guestInput) {
+      guestInputRef.current = {
+        dx: mpRaw.guestInput.dx ?? 0,
+        dy: mpRaw.guestInput.dy ?? 0,
+        sprint: Boolean(mpRaw.guestInput.sprint),
+        action: mpRaw.guestInput.action ?? null,
+        actionSeq: mpRaw.guestInput.actionSeq ?? mpRaw.guestInput.seq ?? 0,
+        seq: mpRaw.guestInput.seq ?? 0,
+      };
+    }
     if (mpRaw?.snapshot) remoteSnapshotRef.current = mpRaw.snapshot;
   }, [mpRaw?.guestInput, mpRaw?.snapshot]);
+
+  const computeGuestMoveVector = () => {
+    let dx = joyVecRef.current.dx;
+    let dy = joyVecRef.current.dy;
+    if (keysRef.current['arrowleft'] || keysRef.current['a']) dx -= 1;
+    if (keysRef.current['arrowright'] || keysRef.current['d']) dx += 1;
+    if (keysRef.current['arrowup'] || keysRef.current['w']) dy -= 1;
+    if (keysRef.current['arrowdown'] || keysRef.current['s']) dy += 1;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      dx /= len;
+      dy /= len;
+    }
+    if (cameraModeRef.current === 'belakang') {
+      const wdx = dy;
+      const wdy = -dx;
+      dx = wdx;
+      dy = wdy;
+    }
+    const sprint = Boolean(keysRef.current['shift'] || touchSprintRef.current);
+    return { dx: Number(dx.toFixed(2)), dy: Number(dy.toFixed(2)), sprint };
+  };
+
+  // Unified action trigger: queues locally for Solo/Host AND relays IMMEDIATELY for MP Guest (zero lag!)
+  const dispatchAction = (action: 'pass' | 'shoot' | 'skill' | 'jurus' | 'switch') => {
+    if (isMpGuestRef.current && sendMpActionRef.current) {
+      const { dx, dy, sprint } = computeGuestMoveVector();
+      guestSeqCounterRef.current += 1;
+      void sendMpActionRef.current('guest-input', {
+        dx,
+        dy,
+        sprint,
+        action,
+        seq: guestSeqCounterRef.current,
+      });
+    } else {
+      pendingActionRef.current = action;
+    }
+  };
 
   // Keyboard Controls
   useEffect(() => {
@@ -308,10 +422,10 @@ export function BolaKampungGame({
       }
       keysRef.current[k] = true;
       if (k === 'enter') chargingShotRef.current = true;
-      if (k === 'j') pendingActionRef.current = 'pass';
-      if (k === 'q') pendingActionRef.current = 'skill';
-      if (k === ' ' || k === 'u' || k === 'k') pendingActionRef.current = 'jurus';
-      if (k === 'e') pendingActionRef.current = 'switch';
+      if (k === 'j') dispatchAction('pass');
+      if (k === 'q') dispatchAction('skill');
+      if (k === ' ' || k === 'u' || k === 'k') dispatchAction('jurus');
+      if (k === 'e') dispatchAction('switch');
       if (k === 'c') setCameraMode((m) => NEXT_CAM[m]);
       if (k === 'escape') setPaused((p) => !p);
     };
@@ -320,7 +434,7 @@ export function BolaKampungGame({
       keysRef.current[k] = false;
       if (k === 'enter' && chargingShotRef.current) {
         chargingShotRef.current = false;
-        pendingActionRef.current = 'shoot';
+        dispatchAction('shoot');
       }
     };
     window.addEventListener('keydown', down);
@@ -331,37 +445,26 @@ export function BolaKampungGame({
     };
   }, [setupDone]);
 
-  // Guest input relay in 1v1 Multiplayer (~12Hz)
+  // Guest movement relay in 1v1 Multiplayer (~13Hz when active, zero idle spam!)
   useEffect(() => {
-    if (!setupDone || !isMpGuest || !sendMpAction) return;
-    let seq = 0;
+    if (!setupDone || !isMpGuest) return;
+    let lastSent = { dx: 0, dy: 0, sprint: false };
     const iv = window.setInterval(() => {
-      let dx = joyVecRef.current.dx;
-      let dy = joyVecRef.current.dy;
-      if (keysRef.current['arrowleft'] || keysRef.current['a']) dx -= 1;
-      if (keysRef.current['arrowright'] || keysRef.current['d']) dx += 1;
-      if (keysRef.current['arrowup'] || keysRef.current['w']) dy -= 1;
-      if (keysRef.current['arrowdown'] || keysRef.current['s']) dy += 1;
-      const len = Math.hypot(dx, dy);
-      if (len > 1) {
-        dx /= len;
-        dy /= len;
-      }
-      // Rotate input relative to camera when Guest uses 3rd-person Behind-Player cam (attacking -X)
-      if (cameraModeRef.current === 'belakang') {
-        const wdx = dy;
-        const wdy = -dx;
-        dx = wdx;
-        dy = wdy;
-      }
-      const sprint = Boolean(keysRef.current['shift'] || touchSprintRef.current);
-      const act = pendingActionRef.current;
-      pendingActionRef.current = null;
-      seq += 1;
-      void sendMpAction('guest-input', { dx, dy, sprint, action: act, seq });
-    }, 85);
+      const send = sendMpActionRef.current;
+      if (!send) return;
+      const { dx, dy, sprint } = computeGuestMoveVector();
+      const moving = Math.abs(dx) > 0.02 || Math.abs(dy) > 0.02;
+      const changed =
+        Math.abs(dx - lastSent.dx) > 0.03 ||
+        Math.abs(dy - lastSent.dy) > 0.03 ||
+        sprint !== lastSent.sprint;
+      if (!moving && !changed) return;
+      lastSent = { dx, dy, sprint };
+      guestSeqCounterRef.current += 1;
+      void send('guest-input', { dx, dy, sprint, action: null, seq: guestSeqCounterRef.current });
+    }, 75);
     return () => window.clearInterval(iv);
-  }, [setupDone, isMpGuest, sendMpAction]);
+  }, [setupDone, isMpGuest]);
 
   // Master 60fps Three.js WebGL 3D Match Engine & Renderer
   useEffect(() => {
@@ -401,22 +504,34 @@ export function BolaKampungGame({
     let awayGoals = 0;
     let energy = 40;
     let jurusIdx = Math.floor(Math.random() * JURUS_SPESIAL_LIST.length);
+    let awayEnergy = 40;
+    let awayJurusIdx = (jurusIdx + 2) % JURUS_SPESIAL_LIST.length;
     let elapsedSec = 0;
     let goalFreezeTimer = 0;
     let slowMoTimer = 0;
     let shakeTimer = 0;
     let jurusBannerTimer = 0;
     let jedaTimer = 0;
+    const JEDA_DURATION = 4.8;
+    let jedaActorId = 'h3';
     let jedaTriggered = false;
     let goalBanner: HudSnapshot['goalBanner'] = null;
     let jurusBanner: HudSnapshot['jurusBanner'] = null;
     let jedaLucu: HudSnapshot['jedaLucu'] = null;
+    let sfxSeq = 0;
+    let latestSfxEvent: { key: BolaSfxKey; vol: number; seq: number } | null = null;
     let lastTs = performance.now();
     let hudTimer = 0;
     let mpSyncTimer = 0;
     let chickenSoundCooldown = 0;
     let finished = false;
     let rafId = 0;
+
+    const emitSfx = (key: BolaSfxKey, vol = 0.78) => {
+      bolaAudio.play(key, vol);
+      sfxSeq += 1;
+      latestSfxEvent = { key, vol, seq: sfxSeq };
+    };
 
     const diffCfg = DIFFICULTY_META[difficulty];
 
@@ -433,7 +548,7 @@ export function BolaKampungGame({
       ball.vz = jurus ? jurus.loft * 36 : 75 + powerNorm * 95;
       ball.lastTouchTeam = p.team;
       ball.lastTouchName = p.name;
-      p.kickAnim = 0.22;
+      p.kickAnim = 0.24;
 
       if (jurus) {
         ball.activeJurus = jurus;
@@ -442,10 +557,10 @@ export function BolaKampungGame({
         shakeTimer = 0.35;
         jurusBanner = { text: jurus.name.toUpperCase() + '!', emoji: jurus.emoji, color: jurus.color };
         jurusBannerTimer = 1.6;
-        bolaAudio.play('jurus', 0.88);
+        emitSfx('jurus', 0.88);
       } else {
         ball.activeJurus = null;
-        bolaAudio.play(powerNorm >= 0.55 ? 'kick' : 'pass', powerNorm >= 0.55 ? 0.88 : 0.7);
+        emitSfx(powerNorm >= 0.55 ? 'kick' : 'pass', powerNorm >= 0.55 ? 0.88 : 0.7);
       }
     };
 
@@ -471,9 +586,13 @@ export function BolaKampungGame({
         if (bestMate) {
           const ang = Math.atan2(bestMate.y - p.y, bestMate.x - p.x);
           triggerKick(p, 0.38, ang, null);
-          if (p.team === 0) energy = Math.min(100, energy + 9);
-          if (p.team === 0) homeCtrlId = bestMate.id;
-          else awayCtrlId = bestMate.id;
+          if (p.team === 0) {
+            energy = Math.min(100, energy + 9);
+            homeCtrlId = bestMate.id;
+          } else {
+            awayEnergy = Math.min(100, awayEnergy + 9);
+            awayCtrlId = bestMate.id;
+          }
         }
       } else {
         // Attempt steal/tackle!
@@ -486,10 +605,11 @@ export function BolaKampungGame({
             ball.lastTouchTeam = p.team;
             ball.lastTouchName = p.name;
             if (p.team === 0) energy = Math.min(100, energy + 12);
-            bolaAudio.play('pass', 0.72);
+            else awayEnergy = Math.min(100, awayEnergy + 12);
+            emitSfx('pass', 0.72);
           } else if (!ball.ownerId) {
             ball.ownerId = p.id;
-            bolaAudio.play('pass', 0.55);
+            emitSfx('pass', 0.55);
           }
         } else {
           // Small lunge forward
@@ -505,33 +625,67 @@ export function BolaKampungGame({
       lastTs = now;
 
       // ===== GUEST RENDER-ONLY MODE IN MULTIPLAYER =====
-      if (isMpGuest) {
+      if (isMpGuestRef.current) {
         const snap = remoteSnapshotRef.current;
+        let guestJedaCutscene: JedaCutscene3D | null = null;
         if (snap) {
-          ball.x += (snap.ball.x - ball.x) * 0.35;
-          ball.y += (snap.ball.y - ball.y) * 0.35;
-          ball.z += (snap.ball.z - ball.z) * 0.35;
+          ball.x += (snap.ball.x - ball.x) * 0.4;
+          ball.y += (snap.ball.y - ball.y) * 0.4;
+          ball.z += (snap.ball.z - ball.z) * 0.4;
+          ball.vx = snap.ball.vx ?? 0;
+          ball.vy = snap.ball.vy ?? 0;
           ball.activeJurus = snap.ball.jurusId
             ? JURUS_SPESIAL_LIST.find((j) => j.id === snap.ball.jurusId) ?? null
             : null;
+          if (ball.activeJurus) {
+            ball.trail.push({ x: ball.x, y: ball.y, z: ball.z, color: ball.activeJurus.color, alpha: 1 });
+            if (ball.trail.length > 16) ball.trail.shift();
+          }
+          for (const tr of ball.trail) tr.alpha -= rawDt * 2.4;
+          ball.trail = ball.trail.filter((tr) => tr.alpha > 0.05);
+
           for (const sp of snap.players) {
             const lp = players.find((p) => p.id === sp.id);
             if (lp) {
-              lp.x += (sp.x - lp.x) * 0.35;
-              lp.y += (sp.y - lp.y) * 0.35;
-              lp.z = sp.z;
+              lp.x += (sp.x - lp.x) * 0.42;
+              lp.y += (sp.y - lp.y) * 0.42;
+              lp.z += (sp.z - lp.z) * 0.5;
+              lp.vx = sp.vx ?? 0;
+              lp.vy = sp.vy ?? 0;
               lp.facing = sp.f;
               lp.walkPhase = sp.w;
+              lp.kickAnim = sp.k ?? 0;
+              lp.skillTimer = sp.sk ?? 0;
+              lp.stunTimer = sp.st ?? 0;
+              lp.diveTimer = sp.dt ?? 0;
+              lp.diveDir = sp.dd ?? 1;
             }
           }
+          if (snap.critters && snap.critters.length > 0) {
+            for (let ci = 0; ci < Math.min(critters.length, snap.critters.length); ci++) {
+              const sc = snap.critters[ci];
+              critters[ci].x += (sc.x - critters[ci].x) * 0.35;
+              critters[ci].y += (sc.y - critters[ci].y) * 0.35;
+              critters[ci].vx = sc.vx;
+              critters[ci].vy = sc.vy;
+              critters[ci].hop = sc.hop;
+            }
+          }
+          if (snap.sfxEvent && snap.sfxEvent.seq > lastGuestSfxSeqPlayedRef.current) {
+            lastGuestSfxSeqPlayedRef.current = snap.sfxEvent.seq;
+            bolaAudio.play(snap.sfxEvent.key, snap.sfxEvent.vol);
+          }
+
           homeCtrlId = snap.homeCtrlId;
           awayCtrlId = snap.awayCtrlId;
           homeGoals = snap.homeGoals;
           awayGoals = snap.awayGoals;
           goalBanner = snap.goalBanner;
           jurusBanner = snap.jurusBanner;
+          jedaLucu = snap.jedaLucu ?? null;
+          guestJedaCutscene = snap.jedaCutscene ?? null;
           hudTimer += rawDt;
-          if (hudTimer > 0.12) {
+          if (hudTimer > 0.1) {
             hudTimer = 0;
             const me = players.find((p) => p.id === awayCtrlId) ?? players[9];
             setHud((prev) => ({
@@ -539,10 +693,14 @@ export function BolaKampungGame({
               homeGoals,
               awayGoals,
               minute: snap.minute,
+              energy: snap.awayEnergy ?? prev.energy,
+              stamina: snap.awayStamina ?? prev.stamina,
+              jurusIdx: snap.awayJurusIdx ?? prev.jurusIdx,
               activePlayerName: me.name,
               activePlayerNum: me.num,
               goalBanner,
               jurusBanner,
+              jedaLucu,
             }));
           }
         }
@@ -564,6 +722,7 @@ export function BolaKampungGame({
           viewerTeam: 1,
           shakeAmount: 0,
           celebrating: Boolean(goalBanner),
+          jedaCutscene: guestJedaCutscene,
           nowMs: now,
           dt: rawDt,
         });
@@ -579,6 +738,7 @@ export function BolaKampungGame({
             jedaTimer = 0;
             jedaLucu = null;
             jedaResumeRef.current = false;
+            emitSfx('whistle', 0.62);
           }
         } else {
           const dt = slowMoTimer > 0 ? rawDt * 0.35 : rawDt;
@@ -600,44 +760,45 @@ export function BolaKampungGame({
             if (goalFreezeTimer <= 0) {
               goalBanner = null;
               resetPositionsForKickoff(players, ball);
-              bolaAudio.play('whistle', 0.65);
+              emitSfx('whistle', 0.65);
             }
           } else {
             elapsedSec += rawDt;
             const matchMinute = Math.min(90, Math.floor((elapsedSec / matchDurationSec) * 90));
 
-            // Trigger 1 Hilarious Jeda Lucu mid-match (Solo only, when enabled!)
+            // Trigger 1 Hilarious 3D Animated Jeda Lucu mid-match (Solo & Multiplayer!)
             if (
-              !mpSession &&
               enableJedaLucu &&
               !jedaTriggered &&
               matchMinute >= 34 &&
-              Math.abs(ball.x) < 260
+              Math.abs(ball.x) < 280
             ) {
               jedaTriggered = true;
               const ev = JEDA_LUCU_EVENTS[Math.floor(Math.random() * JEDA_LUCU_EVENTS.length)];
-              const star = homeTeam.roster[3]?.name ?? 'Egy';
+              const actor = players.find((p) => p.id === homeCtrlId) ?? players[3];
+              jedaActorId = actor.id;
               jedaLucu = {
+                kind: ev.kind,
                 title: ev.title,
-                subtitle: ev.subtitle(star),
+                subtitle: ev.subtitle(actor.name),
                 emoji: ev.emoji,
                 stall: ev.stall,
               };
-              jedaTimer = 4.2;
-              bolaAudio.play('whistle', 0.72);
+              jedaTimer = JEDA_DURATION;
+              emitSfx('whistle', 0.72);
+              if (ev.kind === 'ayam-lewat') emitSfx('chicken', 0.78);
             }
 
-            // Full Time Check!
+            // Full Time Check! Immediately silence ALL match audio so zero SFX leaks after game ends!
             if (elapsedSec >= matchDurationSec) {
               finished = true;
-              bolaAudio.play('whistle', 0.85);
-              bolaAudio.play('goal-cheer', 0.75);
-              if (isMpHost && sendMpAction) {
-                void sendMpAction('sync-match', { homeGoals, awayGoals, finish: true });
+              bolaAudio.stopAll();
+              if (isMpHostRef.current && sendMpActionRef.current) {
+                void sendMpActionRef.current('sync-match', { homeGoals, awayGoals, finish: true });
               } else {
                 const won = homeGoals >= awayGoals;
                 const finalScore = homeGoals * 120 + (homeGoals > awayGoals ? 150 : homeGoals === awayGoals ? 75 : 40);
-                onFinish(
+                onFinishRef.current(
                   finalScore,
                   `Laga selesai! ${homeTeam.name} ${homeGoals} – ${awayGoals} ${awayTeam.name}.`,
                   won
@@ -645,8 +806,9 @@ export function BolaKampungGame({
               }
             }
 
-            // Passive energy trickle
+            // Passive energy trickle for both teams
             energy = Math.min(100, energy + dt * 2.6);
+            awayEnergy = Math.min(100, awayEnergy + dt * 2.6);
 
             // Shot power charging
             if (chargingShotRef.current) {
@@ -718,21 +880,35 @@ export function BolaKampungGame({
             }
 
             // Handle MP Guest (Away Team) Input if 2P MP!
-            const hasMpGuest = Boolean(mpSession && mpRaw?.awayUserId);
+            const hasMpGuest = hasMpGuestRef.current;
             const activeAway = players.find((p) => p.id === awayCtrlId) ?? players[9];
             if (hasMpGuest) {
               const gi = guestInputRef.current;
-              if (gi.seq > lastGuestSeqProcessedRef.current) {
-                lastGuestSeqProcessedRef.current = gi.seq;
-                if (gi.action === 'pass') performPassOrSteal(activeAway);
-                else if (gi.action === 'skill') {
+              if (gi.action && gi.actionSeq > lastGuestActionSeqProcessedRef.current) {
+                lastGuestActionSeqProcessedRef.current = gi.actionSeq;
+                if (gi.action === 'pass') {
+                  performPassOrSteal(activeAway);
+                } else if (gi.action === 'skill' && activeAway.stamina >= 15) {
                   activeAway.skillTimer = 0.45;
-                  activeAway.vx += Math.cos(activeAway.facing) * 190;
-                } else if (gi.action === 'shoot' || gi.action === 'jurus') {
-                  if (ball.ownerId === activeAway.id || Math.hypot(ball.x - activeAway.x, ball.y - activeAway.y) < 36) {
-                    const ang = Math.atan2(gi.dy * 60 - activeAway.y, -PITCH_HALF_W - activeAway.x);
-                    const spec = gi.action === 'jurus' ? JURUS_SPESIAL_LIST[(jurusIdx + 2) % JURUS_SPESIAL_LIST.length] : null;
-                    triggerKick(activeAway, 0.82, ang, spec);
+                  activeAway.stamina = Math.max(0, activeAway.stamina - 16);
+                  activeAway.vx += Math.cos(activeAway.facing) * 210;
+                  activeAway.vy += Math.sin(activeAway.facing) * 210;
+                } else if (gi.action === 'shoot') {
+                  if (ball.ownerId === activeAway.id || Math.hypot(ball.x - activeAway.x, ball.y - activeAway.y) < 38) {
+                    const ang = Math.atan2(gi.dy * 65 - activeAway.y, -PITCH_HALF_W - activeAway.x);
+                    triggerKick(activeAway, 0.82, ang, null);
+                    awayEnergy = Math.min(100, awayEnergy + 14);
+                  }
+                } else if (gi.action === 'jurus') {
+                  const spec = JURUS_SPESIAL_LIST[awayJurusIdx];
+                  if (
+                    awayEnergy >= spec.cost &&
+                    (ball.ownerId === activeAway.id || Math.hypot(ball.x - activeAway.x, ball.y - activeAway.y) < 42)
+                  ) {
+                    awayEnergy = Math.max(0, awayEnergy - spec.cost);
+                    const ang = Math.atan2(gi.dy * 55 - activeAway.y, -PITCH_HALF_W - activeAway.x);
+                    triggerKick(activeAway, 0.95, ang, spec);
+                    awayJurusIdx = (awayJurusIdx + 1) % JURUS_SPESIAL_LIST.length;
                   }
                 } else if (gi.action === 'switch') {
                   const cands = players.filter((p) => p.team === 1 && p.role !== 'gk' && p.id !== awayCtrlId);
@@ -745,13 +921,25 @@ export function BolaKampungGame({
             // Slippery rain physics!
             const grip = weather === 'hujan' ? 4.2 : 11.5;
 
-            // Auto-switch to nearest home player if ball is loose and far away
+            // Auto-switch to nearest home/away player if ball is loose and far away
             if (!ball.ownerId && Math.hypot(activeHome.x - ball.x, activeHome.y - ball.y) > 175) {
               const nearest = players
                 .filter((p) => p.team === 0 && p.role !== 'gk')
                 .sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y))[0];
               if (nearest && Math.hypot(nearest.x - ball.x, nearest.y - ball.y) + 45 < Math.hypot(activeHome.x - ball.x, activeHome.y - ball.y)) {
                 homeCtrlId = nearest.id;
+              }
+            }
+            if (hasMpGuest && !ball.ownerId && Math.hypot(activeAway.x - ball.x, activeAway.y - ball.y) > 175) {
+              const nearestAway = players
+                .filter((p) => p.team === 1 && p.role !== 'gk')
+                .sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y))[0];
+              if (
+                nearestAway &&
+                Math.hypot(nearestAway.x - ball.x, nearestAway.y - ball.y) + 45 <
+                  Math.hypot(activeAway.x - ball.x, activeAway.y - ball.y)
+              ) {
+                awayCtrlId = nearestAway.id;
               }
             }
 
@@ -787,9 +975,12 @@ export function BolaKampungGame({
                 else p.stamina = Math.min(100, p.stamina + dt * 16);
               } else if (isGuest) {
                 const gi = guestInputRef.current;
-                const baseSpd = 185 * (gi.sprint ? 1.38 : 1);
+                const boost = gi.sprint && p.stamina > 4 ? 1.42 : 1;
+                const baseSpd = 185 * boost;
                 tvx = gi.dx * baseSpd;
                 tvy = gi.dy * baseSpd;
+                if (gi.sprint && (gi.dx !== 0 || gi.dy !== 0)) p.stamina = Math.max(0, p.stamina - dt * 28);
+                else p.stamina = Math.min(100, p.stamina + dt * 16);
               } else if (p.role === 'gk') {
                 // Goalkeeper tracks ball Y along goal line + proactive mid-air diving saves!
                 const goalX = p.team === 0 ? -PITCH_HALF_W + 26 : PITCH_HALF_W - 26;
@@ -948,7 +1139,7 @@ export function BolaKampungGame({
                 if (inGoalMouth) {
                   homeGoals += 1;
                   energy = Math.min(100, energy + 25);
-                  onScoreUpdate?.(homeGoals * 120);
+                  onScoreUpdateRef.current?.(homeGoals * 120);
                   goalBanner = {
                     scorer: ball.lastTouchName.toUpperCase(),
                     teamName: homeTeam.name,
@@ -956,8 +1147,8 @@ export function BolaKampungGame({
                   };
                   goalFreezeTimer = 2.4;
                   shakeTimer = 0.4;
-                  bolaAudio.play('whistle', 0.7);
-                  bolaAudio.play('goal-cheer', 0.88);
+                  emitSfx('whistle', 0.7);
+                  emitSfx('goal-cheer', 0.88);
                 } else {
                   ball.x = PITCH_HALF_W - 6;
                   ball.vx = -Math.abs(ball.vx) * 0.65;
@@ -965,6 +1156,7 @@ export function BolaKampungGame({
               } else if (ball.x < -PITCH_HALF_W - 6) {
                 if (inGoalMouth) {
                   awayGoals += 1;
+                  awayEnergy = Math.min(100, awayEnergy + 25);
                   goalBanner = {
                     scorer: ball.lastTouchName.toUpperCase(),
                     teamName: awayTeam.name,
@@ -972,8 +1164,8 @@ export function BolaKampungGame({
                   };
                   goalFreezeTimer = 2.4;
                   shakeTimer = 0.4;
-                  bolaAudio.play('whistle', 0.7);
-                  bolaAudio.play('goal-cheer', 0.65);
+                  emitSfx('whistle', 0.7);
+                  emitSfx('goal-cheer', 0.65);
                 } else {
                   ball.x = -PITCH_HALF_W + 6;
                   ball.vx = Math.abs(ball.vx) * 0.65;
@@ -1007,7 +1199,7 @@ export function BolaKampungGame({
                       p.diveDir = ball.vy >= 0 ? 1 : -1;
                       jurusBanner = { text: 'TANGAN PETIR KIPER!', emoji: '🧤⚡', color: '#38BDF8' };
                       jurusBannerTimer = 1.4;
-                      bolaAudio.play('jurus', 0.82);
+                      emitSfx('jurus', 0.82);
                       break;
                     }
                     ball.ownerId = p.id;
@@ -1038,7 +1230,7 @@ export function BolaKampungGame({
                 cr.vy = Math.sin(awayAng) * 75;
                 if (chickenSoundCooldown <= 0) {
                   chickenSoundCooldown = 4.5;
-                  bolaAudio.play('chicken', 0.55);
+                  emitSfx('chicken', 0.55);
                 }
               } else {
                 cr.vx *= 0.99;
@@ -1056,6 +1248,14 @@ export function BolaKampungGame({
         }
       }
 
+      const activeJedaCutscene: JedaCutscene3D | null = jedaLucu
+        ? {
+            kind: jedaLucu.kind,
+            actorId: jedaActorId,
+            progress: Math.max(0, Math.min(1, 1 - jedaTimer / JEDA_DURATION)),
+          }
+        : null;
+
       // ===== RENDER TRUE 3D WEBGL SCENE =====
       world?.render({
         players,
@@ -1070,11 +1270,12 @@ export function BolaKampungGame({
         },
         critters,
         ctrlId: homeCtrlId,
-        guestCtrlId: mpSession && mpRaw?.awayUserId ? awayCtrlId : null,
+        guestCtrlId: hasMpGuestRef.current ? awayCtrlId : null,
         cameraMode: cameraModeRef.current,
         viewerTeam: 0,
         shakeAmount: shakeTimer > 0 ? 1 : 0,
         celebrating: Boolean(goalBanner),
+        jedaCutscene: activeJedaCutscene,
         nowMs: now,
         dt: rawDt,
       });
@@ -1100,43 +1301,72 @@ export function BolaKampungGame({
         });
       }
 
-      // Host Multiplayer State Broadcast (~8Hz)
-      if (isMpHost && sendMpAction && !finished) {
+      // Host Multiplayer State Broadcast (~10Hz)
+      if (isMpHostRef.current && sendMpActionRef.current && !finished) {
         mpSyncTimer += rawDt;
-        if (mpSyncTimer >= 0.13) {
+        if (mpSyncTimer >= 0.1) {
           mpSyncTimer = 0;
-          void sendMpAction('sync-match', {
+          const awayCtrl = players.find((p) => p.id === awayCtrlId) ?? players[9];
+          const snapPayload: MpSnapshotPayload = {
+            ball: {
+              x: Math.round(ball.x),
+              y: Math.round(ball.y),
+              z: Math.round(ball.z),
+              vx: Math.round(ball.vx),
+              vy: Math.round(ball.vy),
+              jurusId: ball.activeJurus?.id ?? null,
+            },
+            players: players.map((p) => ({
+              id: p.id,
+              x: Math.round(p.x),
+              y: Math.round(p.y),
+              z: Math.round(p.z),
+              vx: Math.round(p.vx),
+              vy: Math.round(p.vy),
+              f: Number(p.facing.toFixed(2)),
+              w: Number(p.walkPhase.toFixed(1)),
+              k: Number(p.kickAnim.toFixed(2)),
+              sk: Number(p.skillTimer.toFixed(2)),
+              st: Number(p.stunTimer.toFixed(2)),
+              dt: Number(p.diveTimer.toFixed(2)),
+              dd: p.diveDir,
+            })),
+            critters: critters.map((c) => ({
+              kind: c.kind,
+              x: Math.round(c.x),
+              y: Math.round(c.y),
+              vx: Math.round(c.vx),
+              vy: Math.round(c.vy),
+              hop: Number(c.hop.toFixed(1)),
+              color: c.color,
+            })),
             homeGoals,
             awayGoals,
-            snapshot: {
-              ball: {
-                x: Math.round(ball.x),
-                y: Math.round(ball.y),
-                z: Math.round(ball.z),
-                jurusId: ball.activeJurus?.id ?? null,
-              },
-              players: players.map((p) => ({
-                id: p.id,
-                x: Math.round(p.x),
-                y: Math.round(p.y),
-                z: Math.round(p.z),
-                f: Number(p.facing.toFixed(2)),
-                w: Number(p.walkPhase.toFixed(1)),
-              })),
-              homeGoals,
-              awayGoals,
-              minute: Math.min(90, Math.floor((elapsedSec / matchDurationSec) * 90)),
-              homeCtrlId,
-              awayCtrlId,
-              goalBanner,
-              jurusBanner,
-            },
+            minute: Math.min(90, Math.floor((elapsedSec / matchDurationSec) * 90)),
+            homeCtrlId,
+            awayCtrlId,
+            awayEnergy: Math.round(awayEnergy),
+            awayStamina: Math.round(awayCtrl.stamina),
+            awayJurusIdx,
+            goalBanner,
+            jurusBanner,
+            jedaLucu,
+            jedaCutscene: activeJedaCutscene,
+            sfxEvent: latestSfxEvent,
+          };
+          void sendMpActionRef.current('sync-match', {
+            homeGoals,
+            awayGoals,
+            snapshot: snapPayload,
           });
         }
       }
 
       rafId = requestAnimationFrame(frame);
     };
+
+    // Start strict audio session so stopAll() on exit/finish silences 100% of audio
+    bolaAudio.startSession();
 
     // Lazy-load Three.js WebGL 3D world only when match starts
     void import('./BolaKampung3DScene')
@@ -1145,7 +1375,6 @@ export function BolaKampungGame({
         try {
           world = new BolaKampung3DWorld(container, homeTeam, awayTeam, goalStyle, weather, players);
           setLoading3D(false);
-          bolaAudio.preload();
           bolaAudio.play('whistle', 0.72);
           bolaAudio.startAmbient(0.14);
           lastTs = performance.now();
@@ -1165,7 +1394,7 @@ export function BolaKampungGame({
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
-      bolaAudio.stopAmbient();
+      bolaAudio.stopAll();
       world?.dispose();
     };
   }, [
@@ -1177,13 +1406,7 @@ export function BolaKampungGame({
     weather,
     enableJedaLucu,
     matchDurationSec,
-    mpSession,
-    isMpGuest,
-    isMpHost,
-    sendMpAction,
-    mpRaw?.awayUserId,
-    onFinish,
-    onScoreUpdate,
+    mpSessionId,
   ]);
 
   // ===== PRE-MATCH KAMPUNG SETUP SCREEN (Faithful to Main Bola Kampung!) =====
@@ -1386,22 +1609,39 @@ export function BolaKampungGame({
           </div>
         )}
 
-        {/* TOP-LEFT: Authentic Cream Scoreboard Bar + Weather Pill */}
+        {/* TOP-LEFT: Authentic Cream Scoreboard Bar + Weather & 1v1 Team Pill */}
         <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1 pointer-events-none">
           <div className="font-bola-hud flex items-center rounded-xl bg-[#FAF0D7]/95 border border-[#24231F]/25 shadow-md overflow-hidden text-xs sm:text-base font-extrabold tracking-wide text-[#24231F]">
-            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-none italic">
-              {homeTeam.shortName}
+            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-[140px] italic">
+              {mpSession ? homePlayerLabel : homeTeam.shortName}
             </span>
             <span className="bg-[#1C5E3A] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.homeGoals}</span>
             <span className="bg-[#C81E2B] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.awayGoals}</span>
-            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-none italic">
-              {awayTeam.shortName}
+            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-[140px] italic">
+              {mpSession ? (mpRaw?.awayUserId ? awayPlayerLabel : `${awayTeam.shortName} (AI)`) : awayTeam.shortName}
             </span>
             <span className="bg-[#24231F] text-[#FFC107] px-2.5 py-1">{hud.minute}&apos;</span>
           </div>
-          <span className="rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9.5px] font-bold">
-            {WEATHER_META[weather].icon} {WEATHER_META[weather].label} · {GOAL_STYLE_META[goalStyle]}
-          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9.5px] font-bold">
+              {WEATHER_META[weather].icon} {WEATHER_META[weather].label} · {GOAL_STYLE_META[goalStyle]}
+            </span>
+            {mpSession && (
+              <span
+                className={`rounded-lg px-2 py-0.5 text-[9.5px] font-black shadow ${
+                  isMpGuest
+                    ? 'bg-[#C81E2B] text-[#FAF0D7]'
+                    : 'bg-[#1C5E3A] text-[#FFC107]'
+                }`}
+              >
+                {isMpGuest
+                  ? `1v1 · Kamu: ${awayTeam.shortName} (← Kiri)`
+                  : mpRaw?.awayUserId
+                    ? `1v1 · Kamu: ${homeTeam.shortName} (Kanan →)`
+                    : `Room MP · Menunggu lawan / vs AI`}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* TOP-RIGHT: Sound Mute, Camera Switch (C) & Pause (Esc) */}
@@ -1473,9 +1713,7 @@ export function BolaKampungGame({
         {/* BOTTOM-RIGHT: Dynamic Jurus Spesial Badge (Desktop Overlay) */}
         <button
           type="button"
-          onClick={() => {
-            pendingActionRef.current = 'jurus';
-          }}
+          onClick={() => dispatchAction('jurus')}
           className={`hidden sm:inline-flex absolute bottom-3 right-3 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black border-2 transition shadow-lg ${
             jurusReady
               ? 'bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] text-white border-[#FEF08A] animate-pulse cursor-pointer'
@@ -1517,24 +1755,37 @@ export function BolaKampungGame({
           </div>
         )}
 
-        {/* HILARIOUS KAMPUNG "JEDA LUCU" CARD */}
+        {/* LIVE 3D ANIMATED "JEDA LUCU" BROADCAST TICKER (Keeps 3D Cutscene 100% Visible!) */}
         {hud.jedaLucu && (
-          <div
-            onClick={() => {
-              jedaResumeRef.current = true;
-            }}
-            className="absolute inset-0 z-20 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
-          >
-            <div className="max-w-sm w-full rounded-3xl bg-[#FAF0D7] border-[3px] border-[#C81E2B] p-5 text-center space-y-2.5 shadow-2xl">
-              <div className="text-4xl">{hud.jedaLucu.emoji}</div>
-              <span className="inline-block rounded-full bg-[#C81E2B] text-white px-3 py-0.5 text-[10px] font-black uppercase">
-                {hud.jedaLucu.stall}
-              </span>
-              <h4 className="font-bola-display text-lg text-[#24231F]">{hud.jedaLucu.title}</h4>
-              <p className="text-xs font-bold text-[#6A6357]">{hud.jedaLucu.subtitle}</p>
-              <span className="inline-block pt-1 text-[11px] font-black text-[#1C5E3A] underline">
-                Klik di mana saja untuk lanjut main →
-              </span>
+          <div className="absolute inset-x-2 sm:inset-x-4 bottom-2 sm:bottom-3 z-20 flex justify-center pointer-events-none">
+            <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#FAF0D7]/95 border-2 border-[#C81E2B] px-3.5 py-2.5 shadow-2xl flex items-center gap-3">
+              <div className="h-11 w-11 rounded-xl bg-[#C81E2B]/12 border border-[#C81E2B]/30 flex items-center justify-center text-2xl shrink-0 animate-bounce">
+                {hud.jedaLucu.emoji}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="rounded-full bg-[#C81E2B] text-white px-2 py-0.5 text-[9px] font-black uppercase tracking-wider">
+                    JEDA 3D · {hud.jedaLucu.stall}
+                  </span>
+                  <h4 className="font-bola-display text-xs sm:text-sm text-[#24231F] truncate">
+                    {hud.jedaLucu.title}
+                  </h4>
+                </div>
+                <p className="text-[11px] font-bold text-[#6A6357] leading-snug mt-0.5">
+                  {hud.jedaLucu.subtitle}
+                </p>
+              </div>
+              {!isMpGuest && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    jedaResumeRef.current = true;
+                  }}
+                  className="shrink-0 rounded-full bg-[#1C5E3A] hover:bg-[#154A2D] text-[#FFC107] px-3 py-1.5 text-[11px] font-black shadow transition"
+                >
+                  Lanjut →
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1556,7 +1807,7 @@ export function BolaKampungGame({
       {/* MOBILE & TOUCH GAMEPAD CONTROLS + DESKTOP SHORTCUT BAR */}
       <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/12 p-3 sm:p-3.5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          {/* Virtual 360Â° Touch Joystick (Ergonomic for Phones & Tablets) */}
+          {/* Virtual 360° Touch Joystick (Ergonomic for Phones & Tablets) */}
           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <div
               onPointerDown={(e) => {
@@ -1604,9 +1855,7 @@ export function BolaKampungGame({
           <div className="grid grid-cols-3 sm:flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
-              onPointerDown={() => {
-                pendingActionRef.current = 'pass';
-              }}
+              onPointerDown={() => dispatchAction('pass')}
               className="temu-btn-forest rounded-full px-3.5 py-2.5 text-xs font-black"
             >
               Oper / Rebut
@@ -1619,13 +1868,13 @@ export function BolaKampungGame({
               onPointerUp={() => {
                 if (chargingShotRef.current) {
                   chargingShotRef.current = false;
-                  pendingActionRef.current = 'shoot';
+                  dispatchAction('shoot');
                 }
               }}
               onPointerLeave={() => {
                 if (chargingShotRef.current) {
                   chargingShotRef.current = false;
-                  pendingActionRef.current = 'shoot';
+                  dispatchAction('shoot');
                 }
               }}
               className="temu-btn-primary rounded-full px-4 py-2.5 text-xs font-black"
@@ -1634,9 +1883,7 @@ export function BolaKampungGame({
             </button>
             <button
               type="button"
-              onPointerDown={() => {
-                pendingActionRef.current = 'skill';
-              }}
+              onPointerDown={() => dispatchAction('skill')}
               className="temu-btn-secondary rounded-full px-3 py-2.5 text-xs font-extrabold"
             >
               Gocek
@@ -1658,9 +1905,7 @@ export function BolaKampungGame({
             </button>
             <button
               type="button"
-              onPointerDown={() => {
-                pendingActionRef.current = 'switch';
-              }}
+              onPointerDown={() => dispatchAction('switch')}
               className="temu-btn-secondary rounded-full px-3 py-2.5 text-xs font-extrabold"
             >
               Ganti
@@ -1668,9 +1913,7 @@ export function BolaKampungGame({
             <button
               type="button"
               disabled={!jurusReady}
-              onPointerDown={() => {
-                pendingActionRef.current = 'jurus';
-              }}
+              onPointerDown={() => dispatchAction('jurus')}
               className={`rounded-full px-3.5 py-2.5 text-xs font-black inline-flex items-center justify-center gap-1 border-2 transition ${
                 jurusReady
                   ? 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-white border-[#FEF08A] shadow-md animate-pulse'

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GoalStyleId, KampungTeam, WeatherId } from '../../shared/bolaKampungData';
+import type { GoalStyleId, JedaCutsceneKind, KampungTeam, WeatherId } from '../../shared/bolaKampungData';
 
 // World scale: Simulation X ∈ [-500..500], Y ∈ [-230..230], Z >= 0
 // Maps to Three.js: worldX = sim.x * S (60m pitch), worldZ = sim.y * S (27.6m), worldY = sim.z * S
@@ -52,6 +52,12 @@ export interface RenderCritter3D {
   color: string;
 }
 
+export interface JedaCutscene3D {
+  kind: JedaCutsceneKind;
+  actorId: string;
+  progress: number; // 0..1
+}
+
 export interface Frame3DInput {
   players: RenderPlayer3D[];
   ball: RenderBall3D;
@@ -62,6 +68,7 @@ export interface Frame3DInput {
   viewerTeam: 0 | 1;
   shakeAmount: number;
   celebrating: boolean;
+  jedaCutscene?: JedaCutscene3D | null;
   nowMs: number;
   dt: number;
 }
@@ -322,6 +329,10 @@ export class BolaKampung3DWorld {
   private clouds: THREE.Group[] = [];
   private flagMesh: THREE.Mesh | null = null;
   private rainPoints: THREE.Points | null = null;
+  private tahuBulatTruck: THREE.Group | null = null;
+  private tahuSoundRing: THREE.Mesh | null = null;
+  private esTehProp: THREE.Group;
+  private galahProp: THREE.Group;
 
   private camPos = new THREE.Vector3(0, 18, 25);
   private camLook = new THREE.Vector3(0, 0.5, 0);
@@ -473,12 +484,50 @@ export class BolaKampung3DWorld {
       this.scene.add(tm);
     }
 
-    // 8. 3D Chickens & Ducks
-    for (let i = 0; i < 3; i++) {
-      const cMesh = this.buildCritter(i === 2 ? 'duck' : 'chicken', i === 1 ? 0xea580c : i === 2 ? 0xfef08a : 0xfffdf9);
+    // 8. 3D Chickens & Ducks (5 critters for funny pitch parade!)
+    const critterSpecs: ['chicken' | 'duck', number][] = [
+      ['chicken', 0xfffdf9],
+      ['chicken', 0xea580c],
+      ['duck', 0xfef08a],
+      ['chicken', 0xfffdf9],
+      ['duck', 0xfef08a],
+    ];
+    for (const [kind, col] of critterSpecs) {
+      const cMesh = this.buildCritter(kind, col);
       this.critterMeshes.push(cMesh);
       this.scene.add(cMesh);
     }
+
+    // 8b. 3D Cutscene Props: Es Teh Solo Plastikan + Pink Straw & Galah Bambu Pak RT
+    this.esTehProp = new THREE.Group();
+    const teaBag = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.22, 0.44, 8),
+      new THREE.MeshLambertMaterial({ color: 0xb45309, transparent: true, opacity: 0.92 })
+    );
+    const plasticTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.17, 0.16, 8),
+      new THREE.MeshLambertMaterial({ color: 0xfffdf9, transparent: true, opacity: 0.72 })
+    );
+    plasticTop.position.y = 0.28;
+    const pinkStraw = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.42, 6),
+      new THREE.MeshBasicMaterial({ color: 0xf472b6 })
+    );
+    pinkStraw.position.set(0.04, 0.36, 0);
+    pinkStraw.rotation.z = -0.22;
+    this.esTehProp.add(teaBag, plasticTop, pinkStraw);
+    this.esTehProp.visible = false;
+    this.scene.add(this.esTehProp);
+
+    this.galahProp = new THREE.Group();
+    const bambooPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.07, 4.6, 8),
+      new THREE.MeshLambertMaterial({ color: 0xc2a159 })
+    );
+    bambooPole.position.y = 2.3;
+    this.galahProp.add(bambooPole);
+    this.galahProp.visible = false;
+    this.scene.add(this.galahProp);
 
     // 9. Optional 3D Falling Rain Particles
     if (weather === 'hujan') {
@@ -936,6 +985,24 @@ export class BolaKampung3DWorld {
         wh.position.set(wx, 0.42, wz);
         truck.add(wh);
       }
+      // Roof TOA loudspeaker + pulsing golden soundwave ring!
+      const toa = new THREE.Mesh(
+        new THREE.ConeGeometry(0.28, 0.52, 8),
+        new THREE.MeshLambertMaterial({ color: 0xf5f5f5 })
+      );
+      toa.rotation.z = -Math.PI / 2;
+      toa.position.set(-1.5, 2.35, 0);
+      truck.add(toa);
+
+      const sRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.8, 0.08, 8, 22),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 })
+      );
+      sRing.position.set(-1.5, 2.4, 0.5);
+      sRing.visible = false;
+      truck.add(sRing);
+      this.tahuSoundRing = sRing;
+      this.tahuBulatTruck = truck;
       this.scene.add(truck);
     }
 
@@ -1481,13 +1548,84 @@ export class BolaKampung3DWorld {
       }
     }
 
-    // 3. Update 3D Chickens & Ducks
+    // 3. Update 3D Chickens & Ducks (Normal wander OR animated parade during 'ayam-lewat' cutscene!)
+    const jeda = input.jedaCutscene ?? null;
+    this.esTehProp.visible = false;
+    this.galahProp.visible = false;
+    if (this.tahuBulatTruck) this.tahuBulatTruck.position.y = 0;
+    if (this.tahuSoundRing) this.tahuSoundRing.visible = false;
+
     for (let i = 0; i < this.critterMeshes.length; i++) {
       const cm = this.critterMeshes[i];
-      const cr = critters[i];
-      if (!cr) continue;
-      cm.position.set(cr.x * S, Math.abs(Math.sin(cr.hop)) * 0.18, cr.y * S);
-      cm.rotation.y = -Math.atan2(cr.vy, cr.vx);
+      if (jeda?.kind === 'ayam-lewat') {
+        cm.visible = true;
+        const laneX = -10 + jeda.progress * 20 - i * 1.9;
+        const laneZ = Math.sin(tSec * 4 + i * 1.3) * 1.4 + (i - 2) * 0.9;
+        cm.position.set(laneX, Math.abs(Math.sin(tSec * 12 + i)) * 0.36, laneZ);
+        cm.rotation.y = 0;
+      } else {
+        const cr = critters[i];
+        if (!cr) {
+          cm.visible = false;
+          continue;
+        }
+        cm.visible = true;
+        cm.position.set(cr.x * S, Math.abs(Math.sin(cr.hop)) * 0.18, cr.y * S);
+        cm.rotation.y = -Math.atan2(cr.vy, cr.vx);
+      }
+    }
+
+    // 3b. REAL 3D ANIMATED JEDA LUCU CUTSCENES!
+    if (jeda) {
+      const actorRig = this.playerRigs.get(jeda.actorId) ?? this.playerRigs.get(ctrlId);
+      if (jeda.kind === 'es-teh' && actorRig) {
+        // Player squats (jongkok!) right in front of ES TEH SOLO stall sipping plastic iced tea!
+        const slurp = Math.sin(tSec * 7.5);
+        actorRig.root.position.set(-10, 0, -14.8);
+        actorRig.body.rotation.set(0.18, 0.35, 0);
+        actorRig.body.position.y = -0.34;
+        actorRig.leftLeg.rotation.x = -1.25;
+        actorRig.leftKnee.rotation.x = 1.95;
+        actorRig.rightLeg.rotation.x = -1.25;
+        actorRig.rightKnee.rotation.x = 1.95;
+        actorRig.upperBody.rotation.x = 0.25 + slurp * 0.06;
+        actorRig.rightArm.rotation.x = -1.35 + slurp * 0.12;
+        actorRig.rightElbow.rotation.x = -0.85;
+        actorRig.leftArm.rotation.x = -0.5;
+        actorRig.headGroup.rotation.x = -0.08 + slurp * 0.08;
+
+        this.esTehProp.visible = true;
+        this.esTehProp.position.set(-9.62, 1.48 + slurp * 0.06, -14.32);
+        this.esTehProp.rotation.z = 0.12 + slurp * 0.06;
+      } else if (jeda.kind === 'tahu-bulat' && this.tahuBulatTruck) {
+        // Tahu Bulat pickup bounces rhythmically & TOA loudspeaker emits golden rings!
+        const bounce = Math.abs(Math.sin(tSec * 10)) * 0.24;
+        this.tahuBulatTruck.position.y = bounce;
+        if (this.tahuSoundRing) {
+          this.tahuSoundRing.visible = true;
+          const wave = (tSec * 2.2) % 1;
+          const sc = 0.6 + wave * 2.6;
+          this.tahuSoundRing.scale.set(sc, sc, sc);
+          (this.tahuSoundRing.material as THREE.MeshBasicMaterial).opacity = 1 - wave;
+        }
+      } else if (jeda.kind === 'genteng' && actorRig) {
+        // Soccer ball stuck on brick Kampung House roof while player pokes it with 3D bamboo pole!
+        const poke = Math.sin(tSec * 8);
+        this.ballMesh.position.set(-26.6, 5.15 + Math.max(0, poke) * 0.22, -15.4);
+        this.ballShadow.position.set(-26.6, 0.03, -15.4);
+
+        actorRig.root.position.set(-26.8, 0, -13.1);
+        actorRig.body.rotation.set(0, Math.PI, 0);
+        actorRig.body.position.y = 0;
+        actorRig.upperBody.rotation.x = -0.22;
+        actorRig.rightArm.rotation.x = -2.2 + poke * 0.25;
+        actorRig.leftArm.rotation.x = -1.9 + poke * 0.2;
+        actorRig.headGroup.rotation.x = -0.45;
+
+        this.galahProp.visible = true;
+        this.galahProp.position.set(-26.65, 1.3 + poke * 0.35, -13.4);
+        this.galahProp.rotation.x = -0.35;
+      }
     }
 
     // 4. Animate Waving Flag, Cheering Spectators, Floating Clouds & Rain
@@ -1516,11 +1654,23 @@ export class BolaKampung3DWorld {
       this.rainPoints.geometry.attributes.position.needsUpdate = true;
     }
 
-    // 5. Update True 3D Perspective Camera (3 Modes matching Screenshots 1, 2 & 3!)
+    // 5. Update True 3D Perspective Camera (Cutscene Camera OR 3 Match Cameras!)
     const targetPos = new THREE.Vector3();
     const targetLook = new THREE.Vector3();
 
-    if (cameraMode === 'belakang' && ctrlPlayer) {
+    if (jeda?.kind === 'es-teh') {
+      targetPos.set(-12.6 + Math.sin(tSec * 0.9) * 0.8, 2.7, -10.5);
+      targetLook.set(-10, 1.45, -15.4);
+    } else if (jeda?.kind === 'ayam-lewat') {
+      targetPos.set(-1.5, 2.5, 9.8);
+      targetLook.set(-2 + jeda.progress * 4, 0.65, 0);
+    } else if (jeda?.kind === 'tahu-bulat') {
+      targetPos.set(11.5 + Math.sin(tSec * 1.1) * 1.2, 3.6, -10.4);
+      targetLook.set(14, 1.65, -16.8);
+    } else if (jeda?.kind === 'genteng') {
+      targetPos.set(-21.5, 4.4, -7.8);
+      targetLook.set(-26.8, 3.4, -15.6);
+    } else if (cameraMode === 'belakang' && ctrlPlayer) {
       // 3rd-Person Behind-Player Chase Cam looking downfield toward opponent's goal!
       const atkDir = viewerTeam === 0 ? 1 : -1;
       const px = ctrlPlayer.x * S;

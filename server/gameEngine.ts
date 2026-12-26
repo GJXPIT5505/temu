@@ -254,6 +254,14 @@ export class AuthoritativeGameEngine {
       connected: true,
     });
 
+    // Allow a friend joining late via invite link to immediately take the Away slot in Bola Kampung 1v1
+    if (internal.pub.gameId === 'bola-kampung' && internal.pub.status === 'playing' && internal.pub.state) {
+      const st = internal.pub.state as { homeUserId?: string; awayUserId?: string | null };
+      if (!st.awayUserId && st.homeUserId && st.homeUserId !== player.userId) {
+        st.awayUserId = player.userId;
+      }
+    }
+
     return { session: this.getSanitizedSession(id)! };
   }
 
@@ -460,7 +468,7 @@ export class AuthoritativeGameEngine {
       const homeUserId = internal.pub.players[0].userId;
       const awayUserId = internal.pub.players[1]?.userId ?? null;
       const durationSec =
-        internal.pub.sessionLength === 'short' ? 120 : internal.pub.sessionLength === 'long' ? 300 : 180;
+        internal.pub.sessionLength === 'short' ? 90 : internal.pub.sessionLength === 'long' ? 210 : 140;
       internal.pub.turnUserId = homeUserId;
       internal.pub.state = {
         seed,
@@ -472,7 +480,14 @@ export class AuthoritativeGameEngine {
         weather: 'cerah',
         durationSec,
         scores: [0, 0] as [number, number],
-        guestInput: { dx: 0, dy: 0, sprint: false, action: null as string | null, seq: 0 },
+        guestInput: {
+          dx: 0,
+          dy: 0,
+          sprint: false,
+          action: null as string | null,
+          actionSeq: 0,
+          seq: 0,
+        },
         snapshot: null as Record<string, unknown> | null,
       };
     } else {
@@ -1104,7 +1119,14 @@ export class AuthoritativeGameEngine {
         weather: string;
         durationSec: number;
         scores: [number, number];
-        guestInput: { dx: number; dy: number; sprint: boolean; action: string | null; seq: number };
+        guestInput: {
+          dx: number;
+          dy: number;
+          sprint: boolean;
+          action: string | null;
+          actionSeq: number;
+          seq: number;
+        };
         snapshot: Record<string, unknown> | null;
       };
 
@@ -1112,12 +1134,17 @@ export class AuthoritativeGameEngine {
         const p = action.payload ?? {};
         const dx = Math.max(-1, Math.min(1, Number(p.dx ?? 0) || 0));
         const dy = Math.max(-1, Math.min(1, Number(p.dy ?? 0) || 0));
+        const incomingAction = typeof p.action === 'string' && p.action.trim() ? p.action.slice(0, 20) : null;
+        // Preserve last discrete action + monotonic actionSeq so movement-only ticks never clobber button presses
+        const nextAction = incomingAction ?? st.guestInput.action;
+        const nextActionSeq = incomingAction ? (st.guestInput.actionSeq ?? 0) + 1 : st.guestInput.actionSeq ?? 0;
         st.guestInput = {
           dx,
           dy,
           sprint: Boolean(p.sprint),
-          action: typeof p.action === 'string' ? p.action.slice(0, 20) : null,
-          seq: Number(p.seq ?? (st.guestInput.seq + 1)),
+          action: nextAction,
+          actionSeq: nextActionSeq,
+          seq: Number(p.seq ?? st.guestInput.seq + 1),
         };
         return { session: this.getSanitizedSession(sessionId)! };
       }
