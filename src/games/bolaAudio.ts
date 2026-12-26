@@ -24,10 +24,58 @@ class BolaAudioManager {
   private ambient: HTMLAudioElement | null = null;
   private muted = false;
   private sessionActive = false;
+  private pausedByUser = false;
+  private ambientWanted = false;
+  private ambientVol = 0.14;
+  private lifecycleBound = false;
+
+  private bindLifecycle() {
+    if (this.lifecycleBound || typeof document === 'undefined') return;
+    this.lifecycleBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.pauseAmbient();
+        this.stopAllPools();
+      } else if (this.sessionActive && this.ambientWanted && !this.pausedByUser && !this.muted) {
+        this.ambient?.play().catch(() => {});
+      }
+    });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        this.stopAll();
+      });
+    }
+  }
+
+  private stopAllPools() {
+    for (const list of this.pools.values()) {
+      for (const el of list) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
 
   startSession() {
+    this.bindLifecycle();
     this.sessionActive = true;
+    this.pausedByUser = false;
     this.preload();
+  }
+
+  /** Call synchronously inside a user tap/click so iOS Safari & Android Chrome unlock HTMLAudio. */
+  unlock() {
+    if (!this.sessionActive || this.muted || typeof window === 'undefined') return;
+    this.preload();
+    if (this.ambientWanted && !this.pausedByUser && this.ambient && this.ambient.paused) {
+      this.ambient.volume = this.ambientVol;
+      this.ambient.muted = this.muted;
+      this.ambient.play().catch(() => {});
+    }
   }
 
   preload() {
@@ -51,16 +99,9 @@ class BolaAudioManager {
       this.ambient.muted = m;
     }
     if (m) {
-      for (const list of this.pools.values()) {
-        for (const el of list) {
-          try {
-            el.pause();
-            el.currentTime = 0;
-          } catch {
-            // ignore
-          }
-        }
-      }
+      this.stopAllPools();
+    } else if (this.sessionActive && this.ambientWanted && !this.pausedByUser && this.ambient?.paused) {
+      this.ambient.play().catch(() => {});
     }
   }
 
@@ -99,17 +140,22 @@ class BolaAudioManager {
 
   startAmbient(volume = 0.14) {
     if (!this.sessionActive || typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    this.ambientWanted = true;
+    this.ambientVol = Math.max(0, Math.min(1, volume));
     if (!this.ambient) {
       this.ambient = new Audio('/sfx/bola/crowd-ambient.mp3');
       this.ambient.loop = true;
       this.ambient.preload = 'auto';
     }
-    this.ambient.volume = Math.max(0, Math.min(1, volume));
+    this.ambient.volume = this.ambientVol;
     this.ambient.muted = this.muted;
-    this.ambient.play().catch(() => {});
+    if (!this.pausedByUser && !this.muted) {
+      this.ambient.play().catch(() => {});
+    }
   }
 
   pauseAmbient() {
+    this.pausedByUser = true;
     if (!this.ambient) return;
     try {
       this.ambient.pause();
@@ -119,11 +165,13 @@ class BolaAudioManager {
   }
 
   resumeAmbient() {
-    if (!this.sessionActive || !this.ambient || this.muted) return;
+    this.pausedByUser = false;
+    if (!this.sessionActive || !this.ambientWanted || !this.ambient || this.muted) return;
     this.ambient.play().catch(() => {});
   }
 
   stopAmbient() {
+    this.ambientWanted = false;
     if (!this.ambient) return;
     try {
       this.ambient.pause();
@@ -136,17 +184,10 @@ class BolaAudioManager {
   /** Immediately silences ambient loop AND all playing SFX clips (called on match end / unmount). */
   stopAll() {
     this.sessionActive = false;
+    this.ambientWanted = false;
+    this.pausedByUser = false;
     this.stopAmbient();
-    for (const list of this.pools.values()) {
-      for (const el of list) {
-        try {
-          el.pause();
-          el.currentTime = 0;
-        } catch {
-          // ignore
-        }
-      }
-    }
+    this.stopAllPools();
   }
 }
 

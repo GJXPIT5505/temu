@@ -337,6 +337,10 @@ export class BolaKampung3DWorld {
   private camPos = new THREE.Vector3(0, 18, 25);
   private camLook = new THREE.Vector3(0, 0.5, 0);
   private texturesToDispose: THREE.Texture[] = [];
+  private contextLost = false;
+  private onContextLost: (e: Event) => void;
+  private onContextRestored: () => void;
+  private onWindowResize: () => void;
 
   constructor(
     container: HTMLElement,
@@ -348,37 +352,67 @@ export class BolaKampung3DWorld {
   ) {
     this.container = container;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const isMobileGpu =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !isMobileGpu,
+      alpha: false,
+      powerPreference: isMobileGpu ? 'default' : 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileGpu ? 1.35 : 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isMobileGpu ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = weather === 'senja' ? 1.05 : weather === 'hujan' ? 0.92 : 1.12;
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
+
+    this.onContextLost = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.onContextRestored = () => {
+      this.contextLost = false;
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
 
     this.scene = new THREE.Scene();
     const skyHex = weather === 'senja' ? 0xd97757 : weather === 'hujan' ? 0x64748b : 0x76c7ff;
     this.scene.background = new THREE.Color(skyHex);
     this.scene.fog = new THREE.Fog(skyHex, 65, 165);
 
-    const w = Math.max(300, container.clientWidth);
+    const w = Math.max(240, container.clientWidth);
     const h = Math.max(180, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.4, 240);
+    const aspect = w / h;
+    // Slightly wider FOV on portrait/narrow phone screens so sidelines stay visible!
+    this.camera = new THREE.PerspectiveCamera(aspect < 1.45 ? 52 : 44, aspect, 0.4, 240);
     this.renderer.setSize(w, h, false);
 
-    this.resizeObserver = new ResizeObserver(() => {
+    const applyResize = () => {
       const nw = Math.max(240, container.clientWidth);
       const nh = Math.max(160, container.clientHeight);
-      this.camera.aspect = nw / nh;
+      const na = nw / nh;
+      this.camera.aspect = na;
+      this.camera.fov = na < 1.45 ? 52 : 44;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(nw, nh, false);
-    });
+    };
+
+    this.resizeObserver = new ResizeObserver(applyResize);
     this.resizeObserver.observe(container);
+    this.onWindowResize = () => {
+      window.setTimeout(applyResize, 80);
+    };
+    window.addEventListener('orientationchange', this.onWindowResize);
+    window.addEventListener('resize', this.onWindowResize);
 
     // 1. Lighting (Warm Indonesian Afternoon Sun + Grass Bounce)
     const hemi = new THREE.HemisphereLight(
@@ -394,7 +428,8 @@ export class BolaKampung3DWorld {
     );
     sun.position.set(-22, 34, 18);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    const shadowRes = isMobileGpu ? 512 : 1024;
+    sun.shadow.mapSize.set(shadowRes, shadowRes);
     sun.shadow.camera.near = 5;
     sun.shadow.camera.far = 115;
     sun.shadow.camera.left = -42;
@@ -1701,11 +1736,17 @@ export class BolaKampung3DWorld {
     }
     this.camera.lookAt(this.camLook);
 
-    this.renderer.render(this.scene, this.camera);
+    if (!this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public dispose(): void {
     this.resizeObserver.disconnect();
+    window.removeEventListener('orientationchange', this.onWindowResize);
+    window.removeEventListener('resize', this.onWindowResize);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
         obj.geometry?.dispose();

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Pause, Play, Sparkles, Volume2, VolumeX, Zap, Shuffle } from 'lucide-react';
+import { Camera, Maximize2, Minimize2, Pause, Play, Sparkles, Volume2, VolumeX, Zap, Shuffle } from 'lucide-react';
 import type { GameComponentProps } from './ArcadeGames';
 import { playSfx, playTone } from './soundSynth';
 import { bolaAudio, type BolaSfxKey } from './bolaAudio';
@@ -256,6 +256,7 @@ export function BolaKampungGame({
   const [cameraMode, setCameraMode] = useState<CameraMode3D>('tv');
   const [paused, setPaused] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(false);
+  const [expandedView, setExpandedView] = useState(false);
   const [loading3D, setLoading3D] = useState(true);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -303,6 +304,9 @@ export function BolaKampungGame({
     awayTeam.shortName;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stageWrapperRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const joyPointerIdRef = useRef<number | null>(null);
   const keysRef = useRef<Record<string, boolean>>({});
   const joyVecRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const touchSprintRef = useRef(false);
@@ -351,6 +355,19 @@ export function BolaKampungGame({
   }, [cameraMode]);
 
   useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) setExpandedView(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     hasMpGuestRef.current = Boolean(mpSession && mpRaw?.awayUserId);
     isMpGuestRef.current = isMpGuest;
     isMpHostRef.current = isMpHost;
@@ -395,8 +412,9 @@ export function BolaKampungGame({
     return { dx: Number(dx.toFixed(2)), dy: Number(dy.toFixed(2)), sprint };
   };
 
-  // Unified action trigger: queues locally for Solo/Host AND relays IMMEDIATELY for MP Guest (zero lag!)
+  // Unified action trigger: unlocks mobile audio on gesture + queues locally OR relays IMMEDIATELY for MP Guest
   const dispatchAction = (action: 'pass' | 'shoot' | 'skill' | 'jurus' | 'switch') => {
+    bolaAudio.unlock();
     if (isMpGuestRef.current && sendMpActionRef.current) {
       const { dx, dy, sprint } = computeGuestMoveVector();
       guestSeqCounterRef.current += 1;
@@ -1562,6 +1580,8 @@ export function BolaKampungGame({
           <button
             type="button"
             onClick={() => {
+              bolaAudio.startSession();
+              bolaAudio.unlock();
               playSfx('win', 0.85);
               setSetupDone(true);
             }}
@@ -1578,11 +1598,16 @@ export function BolaKampungGame({
   const currentJurus = JURUS_SPESIAL_LIST[hud.jurusIdx];
   const jurusReady = hud.energy >= currentJurus.cost;
 
+  const setJoystickVisual = (dx: number, dy: number) => {
+    if (!joyKnobRef.current) return;
+    joyKnobRef.current.style.transform = `translate3d(${Math.round(dx * 28)}px, ${Math.round(dy * 28)}px, 0)`;
+  };
+
   const handleJoystickMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.42;
+    const maxR = rect.width * 0.4;
     let dx = (e.clientX - cx) / maxR;
     let dy = (e.clientY - cy) / maxR;
     const mag = Math.hypot(dx, dy);
@@ -1591,61 +1616,105 @@ export function BolaKampungGame({
       dy /= mag;
     }
     joyVecRef.current = { dx, dy };
+    setJoystickVisual(dx, dy);
+  };
+
+  const toggleExpandedView = () => {
+    bolaAudio.unlock();
+    const next = !expandedView;
+    setExpandedView(next);
+    // Use native fullscreen where supported (Android Chrome / Desktop), and CSS overlay fallback on iOS Safari!
+    const el = stageWrapperRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+    if (next) {
+      if (el?.requestFullscreen) el.requestFullscreen().catch(() => {});
+      else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen().catch(() => {});
+    } else if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
   };
 
   return (
-    <div className="space-y-3 select-none">
+    <div
+      ref={stageWrapperRef}
+      onPointerDown={() => bolaAudio.unlock()}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      className={
+        expandedView
+          ? 'fixed inset-0 z-[120] bg-[#14281C] p-2 sm:p-4 flex flex-col justify-between gap-2 select-none overflow-hidden'
+          : 'space-y-2.5 sm:space-y-3 select-none overflow-x-hidden'
+      }
+    >
       {/* True 3D WebGL Broadcast Stadium Viewport with Authentic Kampung HUD Overlays */}
-      <div className="relative rounded-[1.6rem] overflow-hidden border-[3px] border-[#D9B272] shadow-[0_10px_0_#1A2E20,0_24px_46px_-14px_rgba(16,32,20,0.65)] bg-[#58A829]">
-        <div ref={viewportRef} className="w-full aspect-[16/9] block touch-none" />
+      <div
+        className={`relative rounded-[1.25rem] sm:rounded-[1.6rem] overflow-hidden border-[2.5px] sm:border-[3px] border-[#D9B272] shadow-[0_8px_0_#1A2E20,0_20px_38px_-14px_rgba(16,32,20,0.6)] bg-[#58A829] ${
+          expandedView ? 'flex-1 min-h-0 flex' : ''
+        }`}
+      >
+        <div
+          ref={viewportRef}
+          className={
+            expandedView
+              ? 'w-full h-full block touch-none'
+              : 'w-full aspect-[4/3] sm:aspect-[16/9] min-h-[235px] max-h-[62dvh] block touch-none'
+          }
+        />
         {loading3D && !webglError && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#1C5E3A]/85 text-[#FAF0D7] text-xs font-extrabold">
             Memuat stadion kampung 3D WebGL…
           </div>
         )}
         {webglError && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#18181B]/90 p-4 text-center text-xs font-bold text-[#FFC107]">
-            {webglError}
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[#18181B]/92 p-4 text-center text-xs font-bold text-[#FFC107]">
+            <span>{webglError}</span>
+            <span className="text-[11px] text-white/75">
+              Pastikan akselerasi perangkat keras (WebGL) aktif di browser HP/desktop kamu.
+            </span>
           </div>
         )}
 
         {/* TOP-LEFT: Authentic Cream Scoreboard Bar + Weather & 1v1 Team Pill */}
-        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1 pointer-events-none">
-          <div className="font-bola-hud flex items-center rounded-xl bg-[#FAF0D7]/95 border border-[#24231F]/25 shadow-md overflow-hidden text-xs sm:text-base font-extrabold tracking-wide text-[#24231F]">
-            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-[140px] italic">
+        <div className="absolute top-1.5 left-1.5 sm:top-3 sm:left-3 flex flex-col items-start gap-1 pointer-events-none max-w-[66%] sm:max-w-none">
+          <div className="font-bola-hud flex items-center rounded-lg sm:rounded-xl bg-[#FAF0D7]/95 border border-[#24231F]/25 shadow-md overflow-hidden text-[11px] sm:text-base font-extrabold tracking-wide text-[#24231F]">
+            <span className="px-1.5 sm:px-3 py-0.5 sm:py-1 uppercase truncate max-w-[58px] sm:max-w-[140px] italic">
               {mpSession ? homePlayerLabel : homeTeam.shortName}
             </span>
-            <span className="bg-[#1C5E3A] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.homeGoals}</span>
-            <span className="bg-[#C81E2B] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.awayGoals}</span>
-            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-[140px] italic">
+            <span className="bg-[#1C5E3A] text-white px-2 sm:px-2.5 py-0.5 sm:py-1 min-w-[22px] sm:min-w-[28px] text-center">
+              {hud.homeGoals}
+            </span>
+            <span className="bg-[#C81E2B] text-white px-2 sm:px-2.5 py-0.5 sm:py-1 min-w-[22px] sm:min-w-[28px] text-center">
+              {hud.awayGoals}
+            </span>
+            <span className="px-1.5 sm:px-3 py-0.5 sm:py-1 uppercase truncate max-w-[58px] sm:max-w-[140px] italic">
               {mpSession ? (mpRaw?.awayUserId ? awayPlayerLabel : `${awayTeam.shortName} (AI)`) : awayTeam.shortName}
             </span>
-            <span className="bg-[#24231F] text-[#FFC107] px-2.5 py-1">{hud.minute}&apos;</span>
+            <span className="bg-[#24231F] text-[#FFC107] px-1.5 sm:px-2.5 py-0.5 sm:py-1">{hud.minute}&apos;</span>
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            <span className="rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9.5px] font-bold">
-              {WEATHER_META[weather].icon} {WEATHER_META[weather].label} · {GOAL_STYLE_META[goalStyle]}
+            <span className="hidden xs:inline-block sm:inline-block rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9px] sm:text-[9.5px] font-bold">
+              {WEATHER_META[weather].icon} {WEATHER_META[weather].label}
+              <span className="hidden sm:inline"> · {GOAL_STYLE_META[goalStyle]}</span>
             </span>
             {mpSession && (
               <span
-                className={`rounded-lg px-2 py-0.5 text-[9.5px] font-black shadow ${
+                className={`rounded-lg px-2 py-0.5 text-[9px] sm:text-[9.5px] font-black shadow ${
                   isMpGuest
                     ? 'bg-[#C81E2B] text-[#FAF0D7]'
                     : 'bg-[#1C5E3A] text-[#FFC107]'
                 }`}
               >
                 {isMpGuest
-                  ? `1v1 · Kamu: ${awayTeam.shortName} (← Kiri)`
+                  ? `1v1 · ${awayTeam.shortName} (←)`
                   : mpRaw?.awayUserId
-                    ? `1v1 · Kamu: ${homeTeam.shortName} (Kanan →)`
-                    : `Room MP · Menunggu lawan / vs AI`}
+                    ? `1v1 · ${homeTeam.shortName} (→)`
+                    : `MP · Menunggu lawan`}
               </span>
             )}
           </div>
         </div>
 
-        {/* TOP-RIGHT: Sound Mute, Camera Switch (C) & Pause (Esc) */}
-        <div className="absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5">
+        {/* TOP-RIGHT: Sound Mute, Camera Switch (C), Fullscreen & Pause (Esc) */}
+        <div className="absolute top-1.5 right-1.5 sm:top-3 sm:right-3 flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -1654,7 +1723,7 @@ export function BolaKampungGame({
               bolaAudio.setMuted(next);
             }}
             title={sfxMuted ? 'Nyalakan Efek Suara Bola' : 'Bisukan Efek Suara Bola'}
-            className="rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
+            className="rounded-lg sm:rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
           >
             {sfxMuted ? <VolumeX className="h-3.5 w-3.5 text-[#C81E2B]" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
@@ -1665,16 +1734,24 @@ export function BolaKampungGame({
               setCameraMode((m) => NEXT_CAM[m]);
             }}
             title="Ganti Kamera 3D (C)"
-            className="rounded-xl bg-[#C81E2B] hover:bg-[#B01824] border border-[#FAF0D7]/50 px-2.5 py-1.5 text-[10px] sm:text-xs font-extrabold text-white shadow inline-flex items-center gap-1"
+            className="rounded-lg sm:rounded-xl bg-[#C81E2B] hover:bg-[#B01824] border border-[#FAF0D7]/50 px-2 sm:px-2.5 py-1.5 text-[10px] sm:text-xs font-extrabold text-white shadow inline-flex items-center gap-1"
           >
             <Camera className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{CAM_LABELS[cameraMode]}</span>
           </button>
           <button
             type="button"
+            onClick={toggleExpandedView}
+            title={expandedView ? 'Keluar Layar Penuh' : 'Mode Layar Penuh (Nyaman di HP)'}
+            className="rounded-lg sm:rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
+          >
+            {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setPaused((p) => !p)}
             title="Jeda (Esc)"
-            className="rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
+            className="rounded-lg sm:rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </button>
@@ -1804,46 +1881,67 @@ export function BolaKampungGame({
         )}
       </div>
 
-      {/* MOBILE & TOUCH GAMEPAD CONTROLS + DESKTOP SHORTCUT BAR */}
-      <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/12 p-3 sm:p-3.5">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          {/* Virtual 360° Touch Joystick (Ergonomic for Phones & Tablets) */}
+      {/* MOBILE & TOUCH GAMEPAD CONTROLS + DESKTOP SHORTCUT BAR (True Multi-Touch Safe!) */}
+      <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/12 p-2.5 sm:p-3.5 touch-none shrink-0">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+          {/* Virtual 360° Multi-Touch Analog Joystick (Ergonomic for Phones & Tablets) */}
           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <div
               onPointerDown={(e) => {
+                e.preventDefault();
+                bolaAudio.unlock();
+                if (joyPointerIdRef.current !== null) return;
+                joyPointerIdRef.current = e.pointerId;
                 e.currentTarget.setPointerCapture?.(e.pointerId);
                 handleJoystickMove(e);
               }}
               onPointerMove={(e) => {
-                if (e.buttons > 0 || e.pointerType === 'touch') handleJoystickMove(e);
+                if (joyPointerIdRef.current === e.pointerId) {
+                  e.preventDefault();
+                  handleJoystickMove(e);
+                }
               }}
-              onPointerUp={() => {
-                joyVecRef.current = { dx: 0, dy: 0 };
+              onPointerUp={(e) => {
+                if (joyPointerIdRef.current === e.pointerId) {
+                  joyPointerIdRef.current = null;
+                  joyVecRef.current = { dx: 0, dy: 0 };
+                  setJoystickVisual(0, 0);
+                }
               }}
-              onPointerCancel={() => {
-                joyVecRef.current = { dx: 0, dy: 0 };
+              onPointerCancel={(e) => {
+                if (joyPointerIdRef.current === e.pointerId) {
+                  joyPointerIdRef.current = null;
+                  joyVecRef.current = { dx: 0, dy: 0 };
+                  setJoystickVisual(0, 0);
+                }
               }}
-              className="relative h-24 w-24 rounded-full bg-gradient-to-b from-[#E9DEC8] to-[#D4C4A4] border-2 border-[#264A3D]/35 shadow-[inset_0_4px_10px_rgba(36,35,31,0.2)] flex items-center justify-center touch-none shrink-0"
+              className="relative h-[96px] w-[96px] sm:h-24 sm:w-24 rounded-full bg-gradient-to-b from-[#E9DEC8] to-[#D4C4A4] border-2 border-[#264A3D]/35 shadow-[inset_0_4px_10px_rgba(36,35,31,0.2)] flex items-center justify-center touch-none shrink-0"
               aria-label="Joystick gerak pemain"
             >
-              <div className="h-10 w-10 rounded-full bg-gradient-to-b from-[#336452] to-[#1D3A2F] border-2 border-[#F4C66A] shadow-md flex items-center justify-center text-[10px] font-black text-[#FFFDF9]">
+              <div
+                ref={joyKnobRef}
+                className="h-11 w-11 rounded-full bg-gradient-to-b from-[#336452] to-[#1D3A2F] border-2 border-[#F4C66A] shadow-md flex items-center justify-center text-[10px] font-black text-[#FFFDF9] pointer-events-none transition-transform duration-75"
+              >
                 GERAK
               </div>
             </div>
 
             {/* Compact Mobile Energy/Stamina readout */}
-            <div className="sm:hidden flex-1 space-y-1.5 text-[11px] font-extrabold">
-              <div className="text-[#24231F]">
-                #{hud.activePlayerNum} {hud.activePlayerName}
+            <div className="sm:hidden flex-1 space-y-1.5 text-[11px] font-extrabold min-w-0">
+              <div className="flex items-center justify-between gap-1 text-[#24231F]">
+                <span className="truncate">
+                  #{hud.activePlayerNum} {hud.activePlayerName}
+                </span>
+                {hud.chargePct > 0 && <span className="text-[#C81E2B] shrink-0">{hud.chargePct}%</span>}
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-[#B45309]">Energi {hud.energy}%</span>
+                <span className="text-[10px] text-[#B45309] shrink-0">Energi {hud.energy}%</span>
                 <div className="flex-1 h-2 rounded-full bg-[#24231F]/15 overflow-hidden">
                   <div style={{ width: `${hud.energy}%` }} className="h-full bg-[#F59E0B]" />
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-[#15803D]">Stamina</span>
+                <span className="text-[10px] text-[#15803D] shrink-0">Stamina</span>
                 <div className="flex-1 h-2 rounded-full bg-[#24231F]/15 overflow-hidden">
                   <div style={{ width: `${hud.stamina}%` }} className="h-full bg-[#22C55E]" />
                 </div>
@@ -1851,70 +1949,89 @@ export function BolaKampungGame({
             </div>
           </div>
 
-          {/* 3D Tactile Action Buttons */}
-          <div className="grid grid-cols-3 sm:flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {/* 3D Tactile Multi-Touch Action Buttons (44px+ Thumb Targets!) */}
+          <div className="grid grid-cols-3 sm:flex flex-wrap items-center gap-2 w-full sm:w-auto touch-none">
             <button
               type="button"
-              onPointerDown={() => dispatchAction('pass')}
-              className="temu-btn-forest rounded-full px-3.5 py-2.5 text-xs font-black"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                dispatchAction('pass');
+              }}
+              className="temu-btn-forest rounded-full px-3 sm:px-3.5 min-h-[42px] py-2 text-[11px] sm:text-xs font-black touch-none"
             >
               Oper / Rebut
             </button>
             <button
               type="button"
-              onPointerDown={() => {
+              onPointerDown={(e) => {
+                e.preventDefault();
+                bolaAudio.unlock();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
                 chargingShotRef.current = true;
               }}
-              onPointerUp={() => {
+              onPointerUp={(e) => {
+                e.preventDefault();
                 if (chargingShotRef.current) {
                   chargingShotRef.current = false;
                   dispatchAction('shoot');
                 }
               }}
-              onPointerLeave={() => {
+              onPointerCancel={() => {
                 if (chargingShotRef.current) {
                   chargingShotRef.current = false;
                   dispatchAction('shoot');
                 }
               }}
-              className="temu-btn-primary rounded-full px-4 py-2.5 text-xs font-black"
+              className="temu-btn-primary rounded-full px-3.5 sm:px-4 min-h-[42px] py-2 text-[11px] sm:text-xs font-black touch-none"
             >
               Tembak!
             </button>
             <button
               type="button"
-              onPointerDown={() => dispatchAction('skill')}
-              className="temu-btn-secondary rounded-full px-3 py-2.5 text-xs font-extrabold"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                dispatchAction('skill');
+              }}
+              className="temu-btn-secondary rounded-full px-3 min-h-[42px] py-2 text-[11px] sm:text-xs font-extrabold touch-none"
             >
               Gocek
             </button>
             <button
               type="button"
-              onPointerDown={() => {
+              onPointerDown={(e) => {
+                e.preventDefault();
+                bolaAudio.unlock();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
                 touchSprintRef.current = true;
               }}
               onPointerUp={() => {
                 touchSprintRef.current = false;
               }}
-              onPointerLeave={() => {
+              onPointerCancel={() => {
                 touchSprintRef.current = false;
               }}
-              className="temu-btn-secondary rounded-full px-3 py-2.5 text-xs font-extrabold"
+              className="temu-btn-secondary rounded-full px-3 min-h-[42px] py-2 text-[11px] sm:text-xs font-extrabold touch-none"
             >
               Lari
             </button>
             <button
               type="button"
-              onPointerDown={() => dispatchAction('switch')}
-              className="temu-btn-secondary rounded-full px-3 py-2.5 text-xs font-extrabold"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                dispatchAction('switch');
+              }}
+              className="temu-btn-secondary rounded-full px-3 min-h-[42px] py-2 text-[11px] sm:text-xs font-extrabold touch-none"
             >
               Ganti
             </button>
             <button
               type="button"
               disabled={!jurusReady}
-              onPointerDown={() => dispatchAction('jurus')}
-              className={`rounded-full px-3.5 py-2.5 text-xs font-black inline-flex items-center justify-center gap-1 border-2 transition ${
+              onPointerDown={(e) => {
+                e.preventDefault();
+                if (jurusReady) dispatchAction('jurus');
+              }}
+              className={`rounded-full px-3 sm:px-3.5 min-h-[42px] py-2 text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1 border-2 transition touch-none ${
                 jurusReady
                   ? 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-white border-[#FEF08A] shadow-md animate-pulse'
                   : 'bg-[#24231F]/15 text-[#6A6357] border-transparent opacity-60'
