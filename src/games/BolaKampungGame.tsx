@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Pause, Play, Sparkles, Volume2, Zap, Shuffle } from 'lucide-react';
 import type { GameComponentProps } from './ArcadeGames';
 import { playSfx, playTone } from './soundSynth';
+import type { BolaKampung3DWorld, CameraMode3D } from './BolaKampung3DScene';
 import {
   DIFFICULTY_META,
   GOAL_STYLE_META,
@@ -16,15 +17,23 @@ import {
   type WeatherId,
 } from '../../shared/bolaKampungData';
 
-// Logical canvas dimensions (16:9 broadcast TV feel)
-const CW = 960;
-const CH = 520;
-
 // 3D Pitch World Coordinates: X in [-500..500], Y in [-230..230], Z >= 0 (height)
 const PITCH_HALF_W = 500;
 const PITCH_HALF_H = 230;
 const GOAL_HALF_H = 66;
 const GOAL_HEIGHT = 56;
+
+const NEXT_CAM: Record<CameraMode3D, CameraMode3D> = {
+  tv: 'belakang',
+  belakang: 'dinamis',
+  dinamis: 'tv',
+};
+
+const CAM_LABELS: Record<CameraMode3D, string> = {
+  tv: 'Siaran TV',
+  belakang: 'Belakang Pemain',
+  dinamis: 'Dinamis',
+};
 
 interface SimPlayer {
   id: string;
@@ -87,24 +96,6 @@ interface HudSnapshot {
   goalBanner: { scorer: string; teamName: string; minute: number } | null;
   jurusBanner: { text: string; emoji: string; color: string } | null;
   jedaLucu: { title: string; subtitle: string; emoji: string; stall: string } | null;
-}
-
-// 3D Perspective projection: maps pitch (x, y, z) -> screen (sx, sy, scale)
-function project3D(
-  x: number,
-  y: number,
-  z: number,
-  camX: number,
-  zoom: number
-): { sx: number; sy: number; sc: number } {
-  const depthT = (y + PITCH_HALF_H) / (PITCH_HALF_H * 2); // 0 = far top touchline, 1 = near bottom touchline
-  const persp = 0.72 + depthT * 0.42; // Far edge narrower (0.72x), near edge wider (1.14x)
-  const sc = persp * zoom;
-  const horizonY = 172;
-  const nearY = 478;
-  const sy = horizonY + Math.pow(Math.max(0, Math.min(1.2, depthT)), 1.08) * (nearY - horizonY) - z * sc * 1.15;
-  const sx = CW * 0.5 + (x - camX) * 0.92 * sc;
-  return { sx, sy, sc };
 }
 
 function createTeamPlayers(homeTeam: KampungTeam, awayTeam: KampungTeam): SimPlayer[] {
@@ -201,622 +192,6 @@ function resetPositionsForKickoff(players: SimPlayer[], ball: SimBall) {
   ball.trail = [];
 }
 
-function drawKampungScenery(
-  ctx: CanvasRenderingContext2D,
-  camX: number,
-  weather: WeatherId,
-  now: number,
-  celebrating: boolean
-) {
-  // 1. Sky gradient per weather
-  const sky = ctx.createLinearGradient(0, 0, 0, 180);
-  if (weather === 'senja') {
-    sky.addColorStop(0, '#3D2B56');
-    sky.addColorStop(0.5, '#C96B45');
-    sky.addColorStop(1, '#F6C96E');
-  } else if (weather === 'hujan') {
-    sky.addColorStop(0, '#334155');
-    sky.addColorStop(0.6, '#64748B');
-    sky.addColorStop(1, '#94A3B8');
-  } else {
-    sky.addColorStop(0, '#3B82F6');
-    sky.addColorStop(0.6, '#7DD3FC');
-    sky.addColorStop(1, '#FEF3C7');
-  }
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, CW, 182);
-
-  // Afternoon sun / sunset orb
-  if (weather !== 'hujan') {
-    const sunX = 160 - camX * 0.08;
-    const sunY = weather === 'senja' ? 92 : 52;
-    const sg = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, 58);
-    sg.addColorStop(0, '#FFFDF5');
-    sg.addColorStop(0.35, 'rgba(255, 224, 130, 0.85)');
-    sg.addColorStop(1, 'transparent');
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 58, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Soft fluffy painted clouds
-  ctx.fillStyle = weather === 'hujan' ? 'rgba(203, 213, 225, 0.55)' : 'rgba(255, 253, 245, 0.82)';
-  const cloudSpots = [120, 360, 620, 860];
-  cloudSpots.forEach((cx, i) => {
-    const x = ((cx - camX * 0.12 + now * 0.004 * (i % 2 === 0 ? 1 : 0.7)) % (CW + 160)) - 80;
-    const y = 36 + (i % 2) * 20;
-    ctx.beginPath();
-    ctx.arc(x, y, 22, 0, Math.PI * 2);
-    ctx.arc(x + 22, y - 6, 26, 0, Math.PI * 2);
-    ctx.arc(x + 48, y, 20, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // 2. Rolling Green Kampung Hills
-  ctx.fillStyle = weather === 'senja' ? '#36583E' : weather === 'hujan' ? '#2F4F3E' : '#3E8E41';
-  ctx.beginPath();
-  ctx.moveTo(0, 178);
-  for (let x = 0; x <= CW; x += 60) {
-    const wx = x + camX * 0.25;
-    const hy = 132 + Math.sin(wx * 0.008) * 18 + Math.cos(wx * 0.015) * 10;
-    ctx.lineTo(x, hy);
-  }
-  ctx.lineTo(CW, 178);
-  ctx.closePath();
-  ctx.fill();
-
-  // 3. Village Landmarks & Iconic Street Food Warungs along touchline (parallax 0.55x)
-  const ox = CW * 0.5 - camX * 0.62;
-  const baseY = 166;
-
-  // Coconut palms
-  for (const px of [-460, -210, 40, 290, 480]) {
-    const x = ox + px;
-    ctx.strokeStyle = '#6B4423';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(x, baseY);
-    ctx.quadraticCurveTo(x + 8, baseY - 38, x + 14, baseY - 72);
-    ctx.stroke();
-
-    // Palm fronds swaying gently
-    const sway = Math.sin(now * 0.002 + px) * 3;
-    ctx.fillStyle = '#1E6B3A';
-    for (const ang of [-2.4, -1.7, -0.7, 0.2, 0.9]) {
-      ctx.save();
-      ctx.translate(x + 14, baseY - 72);
-      ctx.rotate(ang + sway * 0.02);
-      ctx.beginPath();
-      ctx.ellipse(16, 0, 18, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // KOPDES MERAH PUTIH + Waving Indonesian Flag
-  {
-    const x = ox - 360;
-    ctx.fillStyle = '#FFFDF9';
-    ctx.fillRect(x, baseY - 52, 92, 52);
-    ctx.fillStyle = '#C81E2B';
-    ctx.fillRect(x - 4, baseY - 62, 100, 14);
-    ctx.fillStyle = '#FFFDF9';
-    ctx.font = '900 7.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('KOPDES MERAH PUTIH', x + 46, baseY - 52);
-    // Flagpole & waving Merah Putih
-    ctx.strokeStyle = '#E5E7EB';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(x + 102, baseY);
-    ctx.lineTo(x + 102, baseY - 82);
-    ctx.stroke();
-    const wave = Math.sin(now * 0.008) * 2.5;
-    ctx.fillStyle = '#DC2626';
-    ctx.fillRect(x + 103, baseY - 81, 22, 7 + wave * 0.2);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(x + 103, baseY - 74, 22, 7 - wave * 0.2);
-  }
-
-  // WARMINDO Stall
-  {
-    const x = ox - 155;
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(x, baseY - 40, 78, 40);
-    ctx.fillStyle = '#C81E2B';
-    ctx.fillRect(x - 4, baseY - 50, 86, 13);
-    ctx.fillStyle = '#FFFDF9';
-    ctx.font = '900 8.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('WARMINDO', x + 39, baseY - 40.5);
-    // Tiny hanging instant noodle sachets
-    const sachetColors = ['#DC2626', '#16A34A', '#EA580C', '#2563EB', '#F59E0B'];
-    sachetColors.forEach((col, i) => {
-      ctx.fillStyle = col;
-      ctx.fillRect(x + 10 + i * 12, baseY - 34, 8, 10);
-    });
-  }
-
-  // ES TEH SOLO Cart
-  {
-    const x = ox - 45;
-    ctx.fillStyle = '#14532D';
-    ctx.fillRect(x, baseY - 36, 62, 36);
-    ctx.fillStyle = '#F59E0B';
-    ctx.fillRect(x - 3, baseY - 45, 68, 11);
-    ctx.fillStyle = '#18181B';
-    ctx.font = '900 7.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('ES TEH SOLO', x + 31, baseY - 37);
-  }
-
-  // TAHU BULAT Black Pickup Truck with Roof TOA Loudspeaker
-  {
-    const x = ox + 75;
-    ctx.fillStyle = '#1F2937';
-    ctx.beginPath();
-    ctx.roundRect(x, baseY - 28, 76, 24, 5);
-    ctx.fill();
-    ctx.fillStyle = '#93C5FD';
-    ctx.fillRect(x + 52, baseY - 24, 18, 10);
-    // Banner + TOA loudspeaker
-    ctx.fillStyle = '#F59E0B';
-    ctx.fillRect(x + 4, baseY - 24, 42, 11);
-    ctx.fillStyle = '#18181B';
-    ctx.font = '900 7px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TAHU BULAT', x + 25, baseY - 16);
-    // Wheels
-    ctx.fillStyle = '#09090B';
-    ctx.beginPath();
-    ctx.arc(x + 16, baseY - 4, 6.5, 0, Math.PI * 2);
-    ctx.arc(x + 60, baseY - 4, 6.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ANGKRINGAN JOGJA Stall
-  {
-    const x = ox + 190;
-    ctx.fillStyle = '#78350F';
-    ctx.fillRect(x, baseY - 38, 76, 38);
-    ctx.fillStyle = '#9A3412';
-    ctx.beginPath();
-    ctx.moveTo(x - 6, baseY - 36);
-    ctx.lineTo(x + 38, baseY - 54);
-    ctx.lineTo(x + 82, baseY - 36);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#FEF3C7';
-    ctx.font = '900 7.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('ANGKRINGAN', x + 38, baseY - 24);
-  }
-
-  // Green-Domed Musholla Landmark on Far Right
-  {
-    const x = ox + 320;
-    ctx.fillStyle = '#FAF5E8';
-    ctx.fillRect(x, baseY - 46, 82, 46);
-    ctx.fillStyle = '#15803D';
-    ctx.beginPath();
-    ctx.arc(x + 41, baseY - 46, 26, Math.PI, 0);
-    ctx.fill();
-    ctx.fillStyle = '#F4C66A';
-    ctx.beginPath();
-    ctx.arc(x + 41, baseY - 74, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Cheering Kampung Spectators in Sarung / Peci / Hijab lining touchline
-  const fanColors = ['#C81E2B', '#1D4ED8', '#15803D', '#EA580C', '#7C3AED', '#F59E0B', '#EC4899'];
-  for (let i = -9; i <= 9; i++) {
-    const fx = ox + i * 48 + 14;
-    if (fx < -20 || fx > CW + 20) continue;
-    const bounce = celebrating ? Math.abs(Math.sin(now * 0.015 + i)) * 9 : Math.sin(now * 0.004 + i) * 1.2;
-    const fy = baseY + 2 - bounce;
-    // Sarung / Shirt body
-    ctx.fillStyle = fanColors[Math.abs(i) % fanColors.length];
-    ctx.fillRect(fx - 5, fy - 14, 10, 14);
-    // Head
-    ctx.fillStyle = '#D6A47C';
-    ctx.beginPath();
-    ctx.arc(fx, fy - 18, 4.8, 0, Math.PI * 2);
-    ctx.fill();
-    // Peci or Hijab
-    if (i % 3 === 0) {
-      ctx.fillStyle = '#18181B';
-      ctx.fillRect(fx - 4.5, fy - 24, 9, 4);
-    }
-  }
-}
-
-function draw3DPitch(ctx: CanvasRenderingContext2D, camX: number, zoom: number, weather: WeatherId) {
-  // Ground skirt under pitch
-  ctx.fillStyle = weather === 'hujan' ? '#1E3A2A' : '#2C5E2E';
-  ctx.fillRect(0, 166, CW, CH - 166);
-
-  const tl = project3D(-PITCH_HALF_W, -PITCH_HALF_H, 0, camX, zoom);
-  const tr = project3D(PITCH_HALF_W, -PITCH_HALF_H, 0, camX, zoom);
-  const br = project3D(PITCH_HALF_W, PITCH_HALF_H, 0, camX, zoom);
-  const bl = project3D(-PITCH_HALF_W, PITCH_HALF_H, 0, camX, zoom);
-
-  // Perspective Grass Stripes (10 alternating bands)
-  const stripes = 10;
-  for (let i = 0; i < stripes; i++) {
-    const x0 = -PITCH_HALF_W + (i * PITCH_HALF_W * 2) / stripes;
-    const x1 = -PITCH_HALF_W + ((i + 1) * PITCH_HALF_W * 2) / stripes;
-    const p0 = project3D(x0, -PITCH_HALF_H, 0, camX, zoom);
-    const p1 = project3D(x1, -PITCH_HALF_H, 0, camX, zoom);
-    const p2 = project3D(x1, PITCH_HALF_H, 0, camX, zoom);
-    const p3 = project3D(x0, PITCH_HALF_H, 0, camX, zoom);
-    ctx.fillStyle =
-      weather === 'hujan'
-        ? i % 2 === 0
-          ? '#1F5C38'
-          : '#1A4F30'
-        : weather === 'senja'
-          ? i % 2 === 0
-            ? '#3B7A3B'
-            : '#326A33'
-          : i % 2 === 0
-            ? '#398A3F'
-            : '#317937';
-    ctx.beginPath();
-    ctx.moveTo(p0.sx, p0.sy);
-    ctx.lineTo(p1.sx, p1.sy);
-    ctx.lineTo(p2.sx, p2.sy);
-    ctx.lineTo(p3.sx, p3.sy);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Worn sandy kampung earth patches in front of both goals!
-  for (const gx of [-PITCH_HALF_W + 45, PITCH_HALF_W - 45]) {
-    const gp = project3D(gx, 0, 0, camX, zoom);
-    ctx.fillStyle = 'rgba(196, 154, 92, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(gp.sx, gp.sy, 44 * gp.sc, 28 * gp.sc, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // White Chalk Pitch Lines
-  ctx.strokeStyle = 'rgba(255, 253, 245, 0.85)';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(tl.sx, tl.sy);
-  ctx.lineTo(tr.sx, tr.sy);
-  ctx.lineTo(br.sx, br.sy);
-  ctx.lineTo(bl.sx, bl.sy);
-  ctx.closePath();
-  ctx.stroke();
-
-  // Halfway Line
-  const ht = project3D(0, -PITCH_HALF_H, 0, camX, zoom);
-  const hb = project3D(0, PITCH_HALF_H, 0, camX, zoom);
-  ctx.beginPath();
-  ctx.moveTo(ht.sx, ht.sy);
-  ctx.lineTo(hb.sx, hb.sy);
-  ctx.stroke();
-
-  // Center Circle (projected ellipse)
-  const cc = project3D(0, 0, 0, camX, zoom);
-  ctx.beginPath();
-  ctx.ellipse(cc.sx, cc.sy, 72 * cc.sc, 42 * cc.sc, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Penalty Boxes
-  for (const side of [-1, 1]) {
-    const xOuter = side * PITCH_HALF_W;
-    const xInner = side * (PITCH_HALF_W - 145);
-    const a = project3D(xOuter, -120, 0, camX, zoom);
-    const b = project3D(xInner, -120, 0, camX, zoom);
-    const c = project3D(xInner, 120, 0, camX, zoom);
-    const d = project3D(xOuter, 120, 0, camX, zoom);
-    ctx.beginPath();
-    ctx.moveTo(a.sx, a.sy);
-    ctx.lineTo(b.sx, b.sy);
-    ctx.lineTo(c.sx, c.sy);
-    ctx.lineTo(d.sx, d.sy);
-    ctx.stroke();
-  }
-}
-
-function draw3DGoal(
-  ctx: CanvasRenderingContext2D,
-  side: -1 | 1,
-  style: GoalStyleId,
-  camX: number,
-  zoom: number
-) {
-  const gx = side * PITCH_HALF_W;
-  const backX = side * (PITCH_HALF_W + 40);
-  const pTopBase = project3D(gx, -GOAL_HALF_H, 0, camX, zoom);
-  const pBotBase = project3D(gx, GOAL_HALF_H, 0, camX, zoom);
-  const pTopHead = project3D(gx, -GOAL_HALF_H, GOAL_HEIGHT, camX, zoom);
-  const pBotHead = project3D(gx, GOAL_HALF_H, GOAL_HEIGHT, camX, zoom);
-
-  if (style === 'sandal-swallow') {
-    // ICONIC GIANT SANDAL SWALLOW FLIP-FLOPS ON GOAL LINE!
-    for (const [idx, pt] of [pTopBase, pBotBase].entries()) {
-      const h = 34 * pt.sc;
-      const w = 15 * pt.sc;
-      ctx.save();
-      ctx.translate(pt.sx, pt.sy);
-      // Shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath();
-      ctx.ellipse(3, 2, w * 0.9, 5 * pt.sc, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // White Swallow Rubber Sole standing upright
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = '#18181B';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-w / 2, -h, w, h, w * 0.45);
-      ctx.fill();
-      ctx.stroke();
-      // Iconic Blue or Red Swallow Strap (Y-shape)
-      ctx.strokeStyle = idx === 0 ? '#1D4ED8' : '#DC2626';
-      ctx.lineWidth = 3.2 * pt.sc;
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.35, -h * 0.3);
-      ctx.lineTo(0, -h * 0.72);
-      ctx.lineTo(w * 0.35, -h * 0.3);
-      ctx.stroke();
-      ctx.restore();
-    }
-    return;
-  }
-
-  if (style === 'tiang-bambu') {
-    ctx.strokeStyle = '#B89B5E';
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(pTopBase.sx, pTopBase.sy);
-    ctx.lineTo(pTopHead.sx, pTopHead.sy);
-    ctx.lineTo(pBotHead.sx, pBotHead.sy);
-    ctx.lineTo(pBotBase.sx, pBotBase.sy);
-    ctx.stroke();
-    return;
-  }
-
-  // Full 3D Goal with Translucent Net Mesh
-  const bTopBase = project3D(backX, -GOAL_HALF_H, 0, camX, zoom);
-  const bBotBase = project3D(backX, GOAL_HALF_H, 0, camX, zoom);
-  const bTopHead = project3D(backX, -GOAL_HALF_H, GOAL_HEIGHT, camX, zoom);
-  const bBotHead = project3D(backX, GOAL_HALF_H, GOAL_HEIGHT, camX, zoom);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.beginPath();
-  ctx.moveTo(pTopHead.sx, pTopHead.sy);
-  ctx.lineTo(bTopHead.sx, bTopHead.sy);
-  ctx.lineTo(bBotHead.sx, bBotHead.sy);
-  ctx.lineTo(pBotHead.sx, pBotHead.sy);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(bTopBase.sx, bTopBase.sy);
-  ctx.lineTo(bTopHead.sx, bTopHead.sy);
-  ctx.lineTo(bBotHead.sx, bBotHead.sy);
-  ctx.lineTo(bBotBase.sx, bBotBase.sy);
-  ctx.closePath();
-  ctx.stroke();
-
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 4.5;
-  ctx.beginPath();
-  ctx.moveTo(pTopBase.sx, pTopBase.sy);
-  ctx.lineTo(pTopHead.sx, pTopHead.sy);
-  ctx.lineTo(pBotHead.sx, pBotHead.sy);
-  ctx.lineTo(pBotBase.sx, pBotBase.sy);
-  ctx.stroke();
-}
-
-function draw3DKampungPlayer(
-  ctx: CanvasRenderingContext2D,
-  p: SimPlayer,
-  team: KampungTeam,
-  isControlled: boolean,
-  isGuestControlled: boolean,
-  camX: number,
-  zoom: number
-) {
-  const ground = project3D(p.x, p.y, 0, camX, zoom);
-  const pos = project3D(p.x, p.y, p.z, camX, zoom);
-  const sc = pos.sc;
-
-  // Ground contact shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(ground.sx, ground.sy + 2, 13 * sc, 5.5 * sc, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Glowing Yellow Controlled Ring (or Cyan ring for P2 Guest in MP)
-  if (isControlled || isGuestControlled) {
-    ctx.strokeStyle = isControlled ? '#FACC15' : '#38BDF8';
-    ctx.lineWidth = 3 * sc;
-    ctx.beginPath();
-    ctx.ellipse(ground.sx, ground.sy + 1, 18 * sc, 8 * sc, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.save();
-  ctx.translate(pos.sx, pos.sy);
-
-  // Skill dribble spin aura
-  if (p.skillTimer > 0) {
-    ctx.strokeStyle = '#F4C66A';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, -20 * sc, 20 * sc, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  const stride = Math.sin(p.walkPhase) * 5 * sc;
-  const jerseyCol = p.role === 'gk' ? '#EC4899' : team.primary;
-  const trimCol = team.secondary;
-
-  // Legs (Barefoot nyeker vs Cleats!)
-  ctx.lineWidth = 4.2 * sc;
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = '#C9926B';
-  ctx.beginPath();
-  ctx.moveTo(-4 * sc, -13 * sc);
-  ctx.lineTo(-4 * sc - stride, -2 * sc);
-  ctx.moveTo(4 * sc, -13 * sc);
-  ctx.lineTo(4 * sc + stride, -2 * sc);
-  ctx.stroke();
-
-  if (!p.barefoot) {
-    ctx.fillStyle = '#18181B';
-    ctx.beginPath();
-    ctx.ellipse(-4 * sc - stride, -1 * sc, 4 * sc, 2.5 * sc, 0, 0, Math.PI * 2);
-    ctx.ellipse(4 * sc + stride, -1 * sc, 4 * sc, 2.5 * sc, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Shorts
-  ctx.fillStyle = team.shorts;
-  ctx.beginPath();
-  ctx.roundRect(-8 * sc, -19 * sc, 16 * sc, 8 * sc, 3 * sc);
-  ctx.fill();
-
-  // Jersey torso
-  ctx.fillStyle = jerseyCol;
-  ctx.strokeStyle = '#18181B';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.roundRect(-9.5 * sc, -34 * sc, 19 * sc, 17 * sc, 5 * sc);
-  ctx.fill();
-  ctx.stroke();
-
-  // Jersey number
-  ctx.fillStyle = trimCol;
-  ctx.font = `900 ${Math.max(8, Math.round(9.5 * sc))}px "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText(String(p.num), 0, -22.5 * sc);
-
-  // Big stylized Kampung Head
-  ctx.fillStyle = '#D9A178';
-  ctx.beginPath();
-  ctx.arc(0, -42 * sc, 9.5 * sc, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Hair / GK Headband
-  ctx.fillStyle = p.num % 4 === 0 ? '#9CA3AF' : '#18181B'; // Mix of kids & grey-haired bapak-bapak!
-  ctx.beginPath();
-  ctx.arc(0, -45 * sc, 9.4 * sc, Math.PI, 0);
-  ctx.fill();
-
-  if (p.role === 'gk') {
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(-9 * sc, -46 * sc, 18 * sc, 2.8 * sc);
-  }
-
-  // Eyes facing direction
-  const eyeShift = Math.cos(p.facing) * 2.8 * sc;
-  ctx.fillStyle = '#18181B';
-  ctx.beginPath();
-  ctx.arc(-2.5 * sc + eyeShift, -41 * sc, 1.4 * sc, 0, Math.PI * 2);
-  ctx.arc(2.5 * sc + eyeShift, -41 * sc, 1.4 * sc, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Floating Yellow Downward Arrow over Controlled Player
-  if (isControlled || isGuestControlled) {
-    const arrowY = -58 * sc;
-    ctx.fillStyle = isControlled ? '#FACC15' : '#38BDF8';
-    ctx.strokeStyle = '#18181B';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, arrowY + 7 * sc);
-    ctx.lineTo(-6 * sc, arrowY - 2 * sc);
-    ctx.lineTo(6 * sc, arrowY - 2 * sc);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Compact dark name pill below feet for controlled players
-  if (isControlled || isGuestControlled) {
-    ctx.fillStyle = 'rgba(24, 24, 27, 0.84)';
-    ctx.beginPath();
-    ctx.roundRect(-26, 7, 52, 14, 7);
-    ctx.fill();
-    ctx.fillStyle = '#FFFDF9';
-    ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(p.name, 0, 17);
-  }
-
-  ctx.restore();
-}
-
-function draw3DBall(ctx: CanvasRenderingContext2D, ball: SimBall, camX: number, zoom: number) {
-  // Draw Jurus VFX Trail!
-  for (const tr of ball.trail) {
-    const tp = project3D(tr.x, tr.y, tr.z, camX, zoom);
-    ctx.globalAlpha = tr.alpha * 0.72;
-    ctx.fillStyle = tr.color;
-    ctx.beginPath();
-    ctx.arc(tp.sx, tp.sy, 10 * tp.sc * tr.alpha, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  const g = project3D(ball.x, ball.y, 0, camX, zoom);
-  const p = project3D(ball.x, ball.y, ball.z, camX, zoom);
-  const r = 8.8 * p.sc;
-
-  // Ground shadow shrinks as ball rises in height z
-  const shadowScale = Math.max(0.4, 1 - ball.z / 160);
-  ctx.fillStyle = 'rgba(0,0,0,0.36)';
-  ctx.beginPath();
-  ctx.ellipse(g.sx, g.sy + 2, r * 1.15 * shadowScale, r * 0.55 * shadowScale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Active Jurus glowing aura
-  if (ball.activeJurus) {
-    const aura = ctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, r * 2.8);
-    aura.addColorStop(0, ball.activeJurus.glow);
-    aura.addColorStop(0.5, ball.activeJurus.color);
-    aura.addColorStop(1, 'transparent');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(p.sx, p.sy, r * 2.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Classic hexagonal soccer ball
-  ctx.save();
-  ctx.translate(p.sx, p.sy);
-  const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r);
-  grad.addColorStop(0, '#FFFFFF');
-  grad.addColorStop(0.7, '#E5E7EB');
-  grad.addColorStop(1, '#9CA3AF');
-  ctx.fillStyle = grad;
-  ctx.strokeStyle = '#18181B';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Pentagon patches
-  ctx.fillStyle = '#18181B';
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.32, 0, Math.PI * 2);
-  ctx.arc(-r * 0.52, -r * 0.36, r * 0.2, 0, Math.PI * 2);
-  ctx.arc(r * 0.52, r * 0.32, r * 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 export function BolaKampungGame({
   onFinish,
   onScoreUpdate,
@@ -836,8 +211,10 @@ export function BolaKampungGame({
   const [goalStyle, setGoalStyle] = useState<GoalStyleId>('sandal-swallow');
   const [weather, setWeather] = useState<WeatherId>('cerah');
   const [enableJedaLucu, setEnableJedaLucu] = useState(true);
-  const [cameraMode, setCameraMode] = useState<'tv' | 'dinamis'>('tv');
+  const [cameraMode, setCameraMode] = useState<CameraMode3D>('tv');
   const [paused, setPaused] = useState(false);
+  const [loading3D, setLoading3D] = useState(true);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>({
     homeGoals: 0,
@@ -879,7 +256,7 @@ export function BolaKampungGame({
   const isMpGuest = Boolean(mpSession && mpRaw?.awayUserId && currentUserId === mpRaw.awayUserId);
   const isMpHost = Boolean(mpSession && !isMpGuest);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const keysRef = useRef<Record<string, boolean>>({});
   const joyVecRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const touchSprintRef = useRef(false);
@@ -888,7 +265,7 @@ export function BolaKampungGame({
   const chargeValRef = useRef(0);
   const jedaResumeRef = useRef(false);
   const pausedRef = useRef(false);
-  const cameraModeRef = useRef<'tv' | 'dinamis'>('tv');
+  const cameraModeRef = useRef<CameraMode3D>('tv');
   const guestInputRef = useRef<{ dx: number; dy: number; sprint: boolean; action: string | null; seq: number }>({
     dx: 0,
     dy: 0,
@@ -926,7 +303,7 @@ export function BolaKampungGame({
       if (k === 'q') pendingActionRef.current = 'skill';
       if (k === ' ' || k === 'u' || k === 'k') pendingActionRef.current = 'jurus';
       if (k === 'e') pendingActionRef.current = 'switch';
-      if (k === 'c') setCameraMode((m) => (m === 'tv' ? 'dinamis' : 'tv'));
+      if (k === 'c') setCameraMode((m) => NEXT_CAM[m]);
       if (k === 'escape') setPaused((p) => !p);
     };
     const up = (e: KeyboardEvent) => {
@@ -961,6 +338,13 @@ export function BolaKampungGame({
         dx /= len;
         dy /= len;
       }
+      // Rotate input relative to camera when Guest uses 3rd-person Behind-Player cam (attacking -X)
+      if (cameraModeRef.current === 'belakang') {
+        const wdx = dy;
+        const wdy = -dx;
+        dx = wdx;
+        dy = wdy;
+      }
       const sprint = Boolean(keysRef.current['shift'] || touchSprintRef.current);
       const act = pendingActionRef.current;
       pendingActionRef.current = null;
@@ -970,18 +354,16 @@ export function BolaKampungGame({
     return () => window.clearInterval(iv);
   }, [setupDone, isMpGuest, sendMpAction]);
 
-  // Master 60fps 3D Match Engine & Renderer
+  // Master 60fps Three.js WebGL 3D Match Engine & Renderer
   useEffect(() => {
     if (!setupDone) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const container = viewportRef.current;
+    if (!container) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = CW * dpr;
-    canvas.height = CH * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let cancelled = false;
+    let world: BolaKampung3DWorld | null = null;
+    setLoading3D(true);
+    setWebglError(null);
 
     const players = createTeamPlayers(homeTeam, awayTeam);
     const ball: SimBall = {
@@ -1003,11 +385,6 @@ export function BolaKampungGame({
       { kind: 'chicken', x: 210, y: 140, vx: -15, vy: -6, hop: 1.5, color: '#EA580C' },
       { kind: 'duck', x: 60, y: -175, vx: 12, vy: 7, hop: 3, color: '#FEF08A' },
     ];
-    const raindrops = Array.from({ length: 65 }, () => ({
-      x: Math.random() * CW,
-      y: Math.random() * CH,
-      len: 10 + Math.random() * 14,
-    }));
 
     let homeCtrlId = 'h4';
     let awayCtrlId = 'a4';
@@ -1025,7 +402,6 @@ export function BolaKampungGame({
     let goalBanner: HudSnapshot['goalBanner'] = null;
     let jurusBanner: HudSnapshot['jurusBanner'] = null;
     let jedaLucu: HudSnapshot['jedaLucu'] = null;
-    let camX = 0;
     let lastTs = performance.now();
     let hudTimer = 0;
     let mpSyncTimer = 0;
@@ -1160,17 +536,27 @@ export function BolaKampungGame({
             }));
           }
         }
-        camX += (Math.max(-240, Math.min(240, ball.x * 0.65)) - camX) * 0.1;
-        const zoom = cameraModeRef.current === 'dinamis' ? 1.12 : 0.94;
-        ctx.clearRect(0, 0, CW, CH);
-        drawKampungScenery(ctx, camX, weather, now, Boolean(goalBanner));
-        draw3DPitch(ctx, camX, zoom, weather);
-        draw3DGoal(ctx, -1, goalStyle, camX, zoom);
-        draw3DGoal(ctx, 1, goalStyle, camX, zoom);
-        [...players].sort((a, b) => a.y - b.y).forEach((p) => {
-          draw3DKampungPlayer(ctx, p, p.team === 0 ? homeTeam : awayTeam, p.id === awayCtrlId, p.id === homeCtrlId, camX, zoom);
+        world?.render({
+          players,
+          ball: {
+            x: ball.x,
+            y: ball.y,
+            z: ball.z,
+            vx: ball.vx,
+            vy: ball.vy,
+            jurusColor: ball.activeJurus?.color ?? null,
+            trail: ball.trail,
+          },
+          critters,
+          ctrlId: awayCtrlId,
+          guestCtrlId: homeCtrlId,
+          cameraMode: cameraModeRef.current,
+          viewerTeam: 1,
+          shakeAmount: 0,
+          celebrating: Boolean(goalBanner),
+          nowMs: now,
+          dt: rawDt,
         });
-        draw3DBall(ctx, ball, camX, zoom);
         rafId = requestAnimationFrame(frame);
         return;
       }
@@ -1241,7 +627,7 @@ export function BolaKampungGame({
                 const finalScore = homeGoals * 120 + (homeGoals > awayGoals ? 150 : homeGoals === awayGoals ? 75 : 40);
                 onFinish(
                   finalScore,
-                  `Laga selesai! ${homeTeam.name} ${homeGoals} – ${awayGoals} ${awayTeam.name}.`,
+                  `Laga selesai! ${homeTeam.name} ${homeGoals} â€“ ${awayGoals} ${awayTeam.name}.`,
                   won
                 );
               }
@@ -1266,6 +652,13 @@ export function BolaKampungGame({
             if (dLen > 1) {
               dx /= dLen;
               dy /= dLen;
+            }
+            // In 3rd-person Behind-Player camera (looking toward +X goal), Up runs forward (+X)!
+            if (cameraModeRef.current === 'belakang') {
+              const wdx = -dy;
+              const wdy = dx;
+              dx = wdx;
+              dy = wdy;
             }
             const sprinting = Boolean(keysRef.current['shift'] || touchSprintRef.current);
 
@@ -1506,7 +899,7 @@ export function BolaKampungGame({
               ball.vx *= Math.pow(drag, dt * 60);
               ball.vy *= Math.pow(drag, dt * 60);
 
-              // Touchline bounce (arcade kampung flow — no boring throw-ins!)
+              // Touchline bounce (arcade kampung flow â€” no boring throw-ins!)
               if (ball.y < -PITCH_HALF_H + 8) {
                 ball.y = -PITCH_HALF_H + 8;
                 ball.vy = Math.abs(ball.vy) * 0.72;
@@ -1574,7 +967,7 @@ export function BolaKampungGame({
                       ball.vx = -ball.vx * 0.65;
                       ball.vy = (Math.random() - 0.5) * 240;
                       ball.activeJurus = null;
-                      jurusBanner = { text: 'TANGAN PETIR KIPER!', emoji: '🧤⚡', color: '#38BDF8' };
+                      jurusBanner = { text: 'TANGAN PETIR KIPER!', emoji: 'ðŸ§¤âš¡', color: '#38BDF8' };
                       jurusBannerTimer = 1.4;
                       playSfx('glass', 0.9);
                       break;
@@ -1620,66 +1013,28 @@ export function BolaKampungGame({
         }
       }
 
-      // Smooth 3D Broadcast Camera tracking ball
-      const targetCamX = Math.max(-240, Math.min(240, ball.x * 0.68));
-      camX += (targetCamX - camX) * 0.09;
-      const zoom = cameraModeRef.current === 'dinamis' ? 1.12 : 0.94;
-
-      // ===== RENDER 3D BROADCAST SCENE =====
-      ctx.save();
-      if (shakeTimer > 0) {
-        ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
-      }
-      ctx.clearRect(0, 0, CW, CH);
-      drawKampungScenery(ctx, camX, weather, now, Boolean(goalBanner));
-      draw3DPitch(ctx, camX, zoom, weather);
-      draw3DGoal(ctx, -1, goalStyle, camX, zoom);
-      draw3DGoal(ctx, 1, goalStyle, camX, zoom);
-
-      // Draw Chickens & Ducks on Pitch
-      for (const cr of critters) {
-        const cp = project3D(cr.x, cr.y, Math.abs(Math.sin(cr.hop)) * 4, camX, zoom);
-        ctx.font = `${Math.round(16 * cp.sc)}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(cr.kind === 'chicken' ? '🐔' : '🦆', cp.sx, cp.sy);
-      }
-
-      // Draw all 10 Players back-to-front by Y depth
-      const sortedPlayers = [...players].sort((a, b) => a.y - b.y);
-      for (const p of sortedPlayers) {
-        draw3DKampungPlayer(
-          ctx,
-          p,
-          p.team === 0 ? homeTeam : awayTeam,
-          p.id === homeCtrlId,
-          Boolean(mpSession && mpRaw?.awayUserId && p.id === awayCtrlId),
-          camX,
-          zoom
-        );
-      }
-
-      // Draw Soccer Ball + Jurus Trails
-      draw3DBall(ctx, ball, camX, zoom);
-
-      // Weather Rain Streaks Overlay
-      if (weather === 'hujan') {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.5)';
-        ctx.lineWidth = 1.4;
-        for (const r of raindrops) {
-          r.x -= 4;
-          r.y += 14;
-          if (r.y > CH) {
-            r.y = -10;
-            r.x = Math.random() * CW;
-          }
-          if (r.x < 0) r.x = CW;
-          ctx.beginPath();
-          ctx.moveTo(r.x, r.y);
-          ctx.lineTo(r.x - 4, r.y + r.len);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
+      // ===== RENDER TRUE 3D WEBGL SCENE =====
+      world?.render({
+        players,
+        ball: {
+          x: ball.x,
+          y: ball.y,
+          z: ball.z,
+          vx: ball.vx,
+          vy: ball.vy,
+          jurusColor: ball.activeJurus?.color ?? null,
+          trail: ball.trail,
+        },
+        critters,
+        ctrlId: homeCtrlId,
+        guestCtrlId: mpSession && mpRaw?.awayUserId ? awayCtrlId : null,
+        cameraMode: cameraModeRef.current,
+        viewerTeam: 0,
+        shakeAmount: shakeTimer > 0 ? 1 : 0,
+        celebrating: Boolean(goalBanner),
+        nowMs: now,
+        dt: rawDt,
+      });
 
       // Update React HUD at ~10Hz (zero per-frame React lag!)
       hudTimer += rawDt;
@@ -1740,8 +1095,32 @@ export function BolaKampungGame({
       rafId = requestAnimationFrame(frame);
     };
 
-    rafId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(rafId);
+    // Lazy-load Three.js WebGL 3D world only when match starts
+    void import('./BolaKampung3DScene')
+      .then(({ BolaKampung3DWorld }) => {
+        if (cancelled) return;
+        try {
+          world = new BolaKampung3DWorld(container, homeTeam, awayTeam, goalStyle, weather, players);
+          setLoading3D(false);
+          lastTs = performance.now();
+          rafId = requestAnimationFrame(frame);
+        } catch (err) {
+          setWebglError(`WebGL 3D tidak tersedia di browser ini: ${String(err)}`);
+          setLoading3D(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setWebglError(`Gagal memuat mesin 3D: ${String(err)}`);
+          setLoading3D(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      world?.dispose();
+    };
   }, [
     setupDone,
     homeTeam,
@@ -1773,7 +1152,7 @@ export function BolaKampungGame({
             MAIN BOLA <span className="text-[#FFC107]">KAMPUNG</span>
           </h3>
           <p className="text-xs font-semibold text-[#FAF0D7]/80">
-            Aturan kampung: tidak ada offside · 5 lawan 5 · 8 Jurus Spesial · Ayam &amp; Bebek di lapangan!
+            Aturan kampung: tidak ada offside Â· 5 lawan 5 Â· 8 Jurus Spesial Â· Ayam &amp; Bebek di lapangan!
           </p>
         </div>
 
@@ -1801,7 +1180,7 @@ export function BolaKampungGame({
                     <div>
                       <div className="text-sm font-extrabold text-[#24231F]">{t.name}</div>
                       <div className="text-[10px] font-semibold text-[#6A6357]">
-                        {t.roster.map((r) => r.name).join(' · ')}
+                        {t.roster.map((r) => r.name).join(' Â· ')}
                       </div>
                     </div>
                   </div>
@@ -1859,7 +1238,7 @@ export function BolaKampungGame({
                       : 'bg-white text-[#24231F] border-[#24231F]/12'
                   }`}
                 >
-                  {GOAL_STYLE_META[g]} {g === 'sandal-swallow' ? '🩴' : g === 'tiang-bambu' ? '🎋' : '🥅'}
+                  {GOAL_STYLE_META[g]} {g === 'sandal-swallow' ? 'ðŸ©´' : g === 'tiang-bambu' ? 'ðŸŽ‹' : 'ðŸ¥…'}
                 </button>
               ))}
             </div>
@@ -1946,9 +1325,19 @@ export function BolaKampungGame({
 
   return (
     <div className="space-y-3 select-none">
-      {/* 3D Broadcast Stadium Viewport with Authentic Kampung HUD Overlays */}
-      <div className="relative rounded-[1.6rem] overflow-hidden border-[3px] border-[#D9B272] shadow-[0_10px_0_#1A2E20,0_24px_46px_-14px_rgba(16,32,20,0.65)] bg-[#143D24]">
-        <canvas ref={canvasRef} className="w-full aspect-[960/520] block touch-none" />
+      {/* True 3D WebGL Broadcast Stadium Viewport with Authentic Kampung HUD Overlays */}
+      <div className="relative rounded-[1.6rem] overflow-hidden border-[3px] border-[#D9B272] shadow-[0_10px_0_#1A2E20,0_24px_46px_-14px_rgba(16,32,20,0.65)] bg-[#58A829]">
+        <div ref={viewportRef} className="w-full aspect-[16/9] block touch-none" />
+        {loading3D && !webglError && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#1C5E3A]/85 text-[#FAF0D7] text-xs font-extrabold">
+            Memuat stadion kampung 3D WebGLâ€¦
+          </div>
+        )}
+        {webglError && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#18181B]/90 p-4 text-center text-xs font-bold text-[#FFC107]">
+            {webglError}
+          </div>
+        )}
 
         {/* TOP-LEFT: Authentic Cream Scoreboard Bar + Weather Pill */}
         <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1 pointer-events-none">
@@ -1964,7 +1353,7 @@ export function BolaKampungGame({
             <span className="bg-[#24231F] text-[#FFC107] px-2 py-1">{hud.minute}&apos;</span>
           </div>
           <span className="rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9.5px] font-bold">
-            {WEATHER_META[weather].icon} {WEATHER_META[weather].label} · {GOAL_STYLE_META[goalStyle]}
+            {WEATHER_META[weather].icon} {WEATHER_META[weather].label} Â· {GOAL_STYLE_META[goalStyle]}
           </span>
         </div>
 
@@ -1974,13 +1363,13 @@ export function BolaKampungGame({
             type="button"
             onClick={() => {
               playSfx('tick', 0.45);
-              setCameraMode((m) => (m === 'tv' ? 'dinamis' : 'tv'));
+              setCameraMode((m) => NEXT_CAM[m]);
             }}
-            title="Ganti Kamera (C)"
-            className="rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 px-2.5 py-1.5 text-[10px] sm:text-xs font-extrabold text-[#24231F] shadow inline-flex items-center gap-1"
+            title="Ganti Kamera 3D (C)"
+            className="rounded-xl bg-[#C81E2B] hover:bg-[#B01824] border border-[#FAF0D7]/50 px-2.5 py-1.5 text-[10px] sm:text-xs font-extrabold text-white shadow inline-flex items-center gap-1"
           >
             <Camera className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{cameraMode === 'tv' ? 'Siaran TV' : 'Dinamis'}</span>
+            <span className="hidden sm:inline">{CAM_LABELS[cameraMode]}</span>
           </button>
           <button
             type="button"
@@ -2036,7 +1425,7 @@ export function BolaKampungGame({
         >
           <span>{currentJurus.emoji}</span>
           <span>
-            {currentJurus.name} · U · {currentJurus.cost}%
+            {currentJurus.name} Â· U Â· {currentJurus.cost}%
           </span>
         </button>
 
@@ -2064,7 +1453,7 @@ export function BolaKampungGame({
               {hud.goalBanner.scorer}
             </div>
             <span className="mt-1 rounded-full bg-[#18181B]/90 border border-[#FFC107] px-4 py-1 text-xs font-extrabold text-[#FFC107]">
-              {hud.goalBanner.teamName} · menit {hud.goalBanner.minute}&apos; · SIUUU!
+              {hud.goalBanner.teamName} Â· menit {hud.goalBanner.minute}&apos; Â· SIUUU!
             </span>
           </div>
         )}
@@ -2085,7 +1474,7 @@ export function BolaKampungGame({
               <h4 className="text-xl font-black text-[#24231F]">{hud.jedaLucu.title}</h4>
               <p className="text-xs font-bold text-[#6A6357]">{hud.jedaLucu.subtitle}</p>
               <span className="inline-block pt-1 text-[11px] font-black text-[#1C5E3A] underline">
-                Klik di mana saja untuk lanjut main →
+                Klik di mana saja untuk lanjut main â†’
               </span>
             </div>
           </div>
@@ -2108,7 +1497,7 @@ export function BolaKampungGame({
       {/* MOBILE & TOUCH GAMEPAD CONTROLS + DESKTOP SHORTCUT BAR */}
       <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/12 p-3 sm:p-3.5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          {/* Virtual 360° Touch Joystick (Ergonomic for Phones & Tablets) */}
+          {/* Virtual 360Â° Touch Joystick (Ergonomic for Phones & Tablets) */}
           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <div
               onPointerDown={(e) => {
@@ -2237,8 +1626,8 @@ export function BolaKampungGame({
         <p className="hidden md:flex items-center justify-between mt-2.5 pt-2 border-t border-[#24231F]/8 text-[11px] font-semibold text-[#6A6357]">
           <span>
             <Sparkles className="h-3 w-3 inline mr-1 text-[#C81E2B]" />
-            Keyboard: <strong>WASD/Panah</strong> Gerak · <strong>Enter (tahan)</strong> Tembak · <strong>J</strong> Oper/Rebut ·{' '}
-            <strong>Q</strong> Gocek · <strong>Shift</strong> Lari · <strong>Spasi/U</strong> Jurus · <strong>E</strong> Ganti ·{' '}
+            Keyboard: <strong>WASD/Panah</strong> Gerak Â· <strong>Enter (tahan)</strong> Tembak Â· <strong>J</strong> Oper/Rebut Â·{' '}
+            <strong>Q</strong> Gocek Â· <strong>Shift</strong> Lari Â· <strong>Spasi/U</strong> Jurus Â· <strong>E</strong> Ganti Â·{' '}
             <strong>C</strong> Kamera
           </span>
           <span className="inline-flex items-center gap-1 text-[#1C5E3A] font-bold">
