@@ -27,6 +27,9 @@ export interface RenderPlayer3D {
   walkPhase: number;
   kickAnim: number;
   skillTimer: number;
+  stunTimer: number;
+  diveTimer?: number;
+  diveDir?: number;
 }
 
 export interface RenderBall3D {
@@ -66,11 +69,25 @@ export interface Frame3DInput {
 interface PlayerRig {
   root: THREE.Group;
   body: THREE.Group;
+  upperBody: THREE.Group;
+  headGroup: THREE.Group;
   leftLeg: THREE.Group;
+  leftKnee: THREE.Group;
   rightLeg: THREE.Group;
+  rightKnee: THREE.Group;
   leftArm: THREE.Group;
+  leftElbow: THREE.Group;
   rightArm: THREE.Group;
+  rightElbow: THREE.Group;
   skillHalo: THREE.Mesh;
+  smoothYaw: number;
+  phaseOffset: number;
+}
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
 }
 
 // ============================================================================
@@ -1009,89 +1026,148 @@ export class BolaKampung3DWorld {
     const body = new THREE.Group();
     root.add(body);
 
+    const upperBody = new THREE.Group();
+    upperBody.position.y = 1.02; // Waist pivot for natural lean, twist & breathing
+    body.add(upperBody);
+
     const skinMat = new THREE.MeshLambertMaterial({ color: 0xd89f72 });
     const shortsMat = new THREE.MeshLambertMaterial({ color: team.shorts });
     const shoeMat = new THREE.MeshLambertMaterial({ color: p.barefoot ? 0xd89f72 : 0x18181b });
+    const gloveMat = new THREE.MeshLambertMaterial({ color: 0xfffdf9 });
+    const isGk = p.role === 'gk';
 
     const jerseyTex = makeJerseyTexture(
-      p.role === 'gk' ? '#B4F02B' : team.primary,
-      p.role === 'gk' ? '#18181B' : team.secondary,
+      isGk ? '#B4F02B' : team.primary,
+      isGk ? '#18181B' : team.secondary,
       p.num,
-      checkeredAway && p.role !== 'gk'
+      checkeredAway && !isGk
     );
     this.texturesToDispose.push(jerseyTex);
     const jerseyMat = new THREE.MeshLambertMaterial({ map: jerseyTex });
 
-    // Torso (box with jersey number on front & back!)
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.92, 0.44), jerseyMat);
-    torso.position.y = 1.48;
-    torso.castShadow = true;
-    body.add(torso);
-
-    // Shorts
+    // Pelvis / Shorts at hip height
     const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.42, 0.44), shortsMat);
     shorts.position.y = 0.88;
     shorts.castShadow = true;
     body.add(shorts);
 
-    // Big Stylized Low-Poly Head
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), skinMat);
-    head.position.y = 2.34;
+    // Torso attached to upperBody waist pivot
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.9, 0.44), jerseyMat);
+    torso.position.y = 0.46;
+    torso.castShadow = true;
+    upperBody.add(torso);
+
+    // Head Group (can independently turn to track the ball!)
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 1.3;
+    upperBody.add(headGroup);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), skinMat);
     head.castShadow = true;
-    body.add(head);
+    headGroup.add(head);
+
+    // Expressive eyes on front (+Z)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x18181b });
+    const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+    leftEye.position.set(-0.15, 0.04, 0.41);
+    const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+    rightEye.position.set(0.15, 0.04, 0.41);
+    headGroup.add(leftEye, rightEye);
 
     // Hair cap (mix of dark hair & grey-haired bapak-bapak!)
     const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.48, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.SphereGeometry(0.47, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
       new THREE.MeshLambertMaterial({ color: p.num % 4 === 0 ? 0x9ca3af : 0x1c1917 })
     );
-    hair.position.y = 2.38;
-    body.add(hair);
+    hair.position.y = 0.04;
+    headGroup.add(hair);
 
-    // Red/Yellow headband for Goalkeeper & star players
-    if (p.role === 'gk' || p.num === 4) {
+    // Red headband for Goalkeeper & star players
+    if (isGk || p.num === 4) {
       const band = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.47, 0.47, 0.13, 12),
+        new THREE.CylinderGeometry(0.46, 0.46, 0.13, 12),
         new THREE.MeshLambertMaterial({ color: 0xdc2626 })
       );
-      band.position.y = 2.44;
-      body.add(band);
+      band.position.y = 0.1;
+      headGroup.add(band);
     }
 
-    // Articulated Legs
+    // 2-Joint Articulated Legs (Hip + Bending Knee + Foot)
     const makeLeg = (xOff: number) => {
       const hip = new THREE.Group();
       hip.position.set(xOff, 0.72, 0);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, 0.24), skinMat);
-      leg.position.y = -0.31;
-      leg.castShadow = true;
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.38), shoeMat);
-      foot.position.set(0, -0.64, 0.06);
-      foot.castShadow = true;
-      hip.add(leg, foot);
-      return hip;
-    };
-    const leftLeg = makeLeg(-0.2);
-    const rightLeg = makeLeg(0.2);
-    body.add(leftLeg, rightLeg);
 
-    // Articulated Arms
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.24), skinMat);
+      thigh.position.y = -0.17;
+      thigh.castShadow = true;
+      hip.add(thigh);
+
+      const knee = new THREE.Group();
+      knee.position.y = -0.34;
+      hip.add(knee);
+
+      const shin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.21, 0.32, 0.21),
+        p.barefoot ? skinMat : new THREE.MeshLambertMaterial({ color: isGk ? 0x18181b : team.secondary })
+      );
+      shin.position.y = -0.16;
+      shin.castShadow = true;
+
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.36), shoeMat);
+      foot.position.set(0, -0.34, 0.07);
+      foot.castShadow = true;
+      knee.add(shin, foot);
+
+      return { hip, knee };
+    };
+    const lLeg = makeLeg(-0.2);
+    const rLeg = makeLeg(0.2);
+    body.add(lLeg.hip, rLeg.hip);
+
+    // 2-Joint Articulated Arms (Shoulder + Bending Elbow + Hand / Goalkeeper Gloves!)
     const makeArm = (xOff: number) => {
       const shoulder = new THREE.Group();
-      shoulder.position.set(xOff, 1.84, 0);
+      shoulder.position.set(xOff, 0.82, 0);
+
       const sleeve = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.34, 0.24),
-        new THREE.MeshLambertMaterial({ color: p.role === 'gk' ? 0xb4f02b : team.primary })
+        new THREE.BoxGeometry(0.22, 0.34, 0.23),
+        new THREE.MeshLambertMaterial({ color: isGk ? 0xb4f02b : team.primary })
       );
       sleeve.position.y = -0.15;
-      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.18), skinMat);
-      forearm.position.y = -0.5;
-      shoulder.add(sleeve, forearm);
-      return shoulder;
+      sleeve.castShadow = true;
+      shoulder.add(sleeve);
+
+      const elbow = new THREE.Group();
+      elbow.position.y = -0.32;
+      shoulder.add(elbow);
+
+      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.34, 0.17), skinMat);
+      forearm.position.y = -0.17;
+      forearm.castShadow = true;
+      elbow.add(forearm);
+
+      if (isGk) {
+        // Chunky padded white & crimson Goalkeeper Gloves!
+        const glove = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.26), gloveMat);
+        glove.position.y = -0.38;
+        glove.castShadow = true;
+        const cuff = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 0.08, 0.22),
+          new THREE.MeshLambertMaterial({ color: 0xdc2626 })
+        );
+        cuff.position.y = -0.27;
+        elbow.add(glove, cuff);
+      } else {
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), skinMat);
+        hand.position.y = -0.35;
+        elbow.add(hand);
+      }
+
+      return { shoulder, elbow };
     };
-    const leftArm = makeArm(-0.48);
-    const rightArm = makeArm(0.48);
-    body.add(leftArm, rightArm);
+    const lArm = makeArm(-0.48);
+    const rArm = makeArm(0.48);
+    upperBody.add(lArm.shoulder, rArm.shoulder);
 
     // Skill dribble golden spin ring
     const skillHalo = new THREE.Mesh(
@@ -1103,7 +1179,23 @@ export class BolaKampung3DWorld {
     skillHalo.visible = false;
     body.add(skillHalo);
 
-    return { root, body, leftLeg, rightLeg, leftArm, rightArm, skillHalo };
+    return {
+      root,
+      body,
+      upperBody,
+      headGroup,
+      leftLeg: lLeg.hip,
+      leftKnee: lLeg.knee,
+      rightLeg: rLeg.hip,
+      rightKnee: rLeg.knee,
+      leftArm: lArm.shoulder,
+      leftElbow: lArm.elbow,
+      rightArm: rArm.shoulder,
+      rightElbow: rArm.elbow,
+      skillHalo,
+      smoothYaw: Math.PI / 2 - p.facing,
+      phaseOffset: p.num * 0.63,
+    };
   }
 
   private buildCritter(kind: 'chicken' | 'duck', bodyHex: number): THREE.Group {
@@ -1137,33 +1229,198 @@ export class BolaKampung3DWorld {
     const { players, ball, critters, ctrlId, guestCtrlId, cameraMode, viewerTeam, shakeAmount, celebrating, nowMs, dt } =
       input;
 
-    // 1. Update All 10 Articulated 3D Players
+    // 1. Update All 10 Fluid 2-Joint Articulated 3D Players & Expressive Goalkeepers!
     let ctrlPlayer: RenderPlayer3D | null = null;
+    const tSec = nowMs * 0.001;
+    const smoothLerp = Math.min(1, dt * 15);
+
     for (const p of players) {
       const rig = this.playerRigs.get(p.id);
       if (!rig) continue;
       const wx = p.x * S;
       const wz = p.y * S;
       const wy = p.z * S;
-      rig.root.position.set(wx, wy, wz);
-      // In Three.js our player faces +Z by default, so rotate Y to match atan2(vy, vx)
-      rig.body.rotation.y = Math.PI / 2 - p.facing;
-
       const spd = Math.hypot(p.vx, p.vy);
-      const swing = spd > 12 ? Math.sin(p.walkPhase) * 0.75 : 0;
-      rig.leftLeg.rotation.x = swing;
-      rig.rightLeg.rotation.x = p.kickAnim > 0 ? -1.15 : -swing;
-      rig.leftArm.rotation.x = -swing * 0.7;
-      rig.rightArm.rotation.x = swing * 0.7;
+      const speedNorm = Math.min(1.25, spd / 185);
+      const isGk = p.role === 'gk';
 
-      // Celebration SIUUU arms raised!
-      if (celebrating && p.z > 2) {
-        rig.leftArm.rotation.z = -2.2;
-        rig.rightArm.rotation.z = 2.2;
+      // Smooth angular facing (GK always faces outward toward the ball!)
+      const desiredFacing = isGk
+        ? Math.atan2(ball.y - p.y, ball.x - p.x)
+        : p.facing;
+      const targetYaw = Math.PI / 2 - desiredFacing;
+      rig.smoothYaw = lerpAngle(rig.smoothYaw, targetYaw, Math.min(1, dt * 13));
+
+      // Compute turn angular delta for natural banking into turns
+      let turnDelta = ((targetYaw - rig.smoothYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (turnDelta < -Math.PI) turnDelta += Math.PI * 2;
+
+      rig.root.position.set(wx, wy, wz);
+
+      // Default neutral pose targets
+      let bodyY = 0;
+      let bodyRotX = 0;
+      let bodyRotZ = 0;
+      let upperRotX = 0;
+      let upperRotY = 0;
+      let lHipX = 0;
+      let lKneeX = 0;
+      let rHipX = 0;
+      let rKneeX = 0;
+      let lArmX = 0;
+      let lArmZ = 0.14;
+      let lElbowX = -0.22;
+      let rArmX = 0;
+      let rArmZ = -0.14;
+      let rElbowX = -0.22;
+
+      const diveTimer = p.diveTimer ?? 0;
+      const diveDir = p.diveDir ?? 1;
+
+      if (isGk && diveTimer > 0) {
+        // === DRAMATIC GOALKEEPER MID-AIR SIDEWAYS DIVING SAVE ===
+        const prog = 1 - Math.min(1, diveTimer / 0.58);
+        const arc = Math.sin(prog * Math.PI);
+        bodyY = 0.25 + arc * 1.15;
+        bodyRotZ = diveDir * arc * 1.32;
+        bodyRotX = 0.18;
+        // Outstretched diving arms reaching overhead for the ball!
+        lArmX = -2.65;
+        rArmX = -2.65;
+        lArmZ = 0.22;
+        rArmZ = -0.22;
+        lElbowX = -0.12;
+        rElbowX = -0.12;
+        lHipX = 0.35;
+        rHipX = -0.2;
+        lKneeX = 0.65;
+        rKneeX = 0.45;
+      } else if (celebrating && p.z > 1.5) {
+        // === GOAL CELEBRATION "SIUUU!" MID-AIR SPIN & WIDE ARMS ===
+        bodyY = 0.1;
+        upperRotX = -0.22; // Proud arched chest
+        lArmZ = 1.95;
+        rArmZ = -1.95;
+        lArmX = -0.35;
+        rArmX = -0.35;
+        lElbowX = -0.15;
+        rElbowX = -0.15;
+        lHipX = -0.28;
+        rHipX = -0.28;
+        lKneeX = 0.55;
+        rKneeX = 0.55;
+      } else if (p.stunTimer > 0) {
+        // === STUMBLED / TACKLED KNOCKBACK ===
+        const wob = Math.sin(tSec * 24) * 0.24;
+        upperRotX = -0.34;
+        bodyRotZ = wob;
+        lArmX = -1.1;
+        rArmX = -1.1;
+        lArmZ = 0.65;
+        rArmZ = -0.65;
+        lKneeX = 0.32;
+        rKneeX = 0.32;
+      } else if (isGk) {
+        // === ATHLETIC GOALKEEPER READY CROUCH & SIDE-SHUFFLE ===
+        const alertBob = Math.sin(tSec * 6.5 + rig.phaseOffset) * 0.05;
+        const shuffle = spd > 10 ? Math.sin(p.walkPhase * 1.15) : 0;
+        bodyY = -0.16 + Math.abs(shuffle) * 0.08 + alertBob;
+        upperRotX = 0.28; // Athletic forward crouch lean
+        lHipX = -0.38 + shuffle * 0.32;
+        rHipX = -0.38 - shuffle * 0.32;
+        lKneeX = 0.72;
+        rKneeX = 0.72;
+        // Gloved hands held out wide & ready at chest/waist!
+        lArmX = -0.82;
+        rArmX = -0.82;
+        lArmZ = 0.52;
+        rArmZ = -0.52;
+        lElbowX = -0.78;
+        rElbowX = -0.78;
+      } else if (spd > 12) {
+        // === FLUID 2-JOINT RUNNING CYCLE (Bending Knees + Pumping Elbows + Stride Bounce) ===
+        const s = Math.sin(p.walkPhase);
+        const c = Math.cos(p.walkPhase);
+        bodyY = Math.abs(s) * 0.14 * speedNorm;
+        upperRotX = 0.16 + speedNorm * 0.14; // Forward sprint lean
+        upperRotY = -s * 0.18 * speedNorm; // Natural shoulder counter-twist!
+        bodyRotZ = Math.max(-0.22, Math.min(0.22, turnDelta * 0.5)); // Banking into turns!
+
+        const strideAmp = 0.62 + speedNorm * 0.32;
+        lHipX = s * strideAmp;
+        rHipX = -s * strideAmp;
+        // Knees bend naturally as each leg lifts behind & swings through!
+        lKneeX = Math.max(0.08, (c * 0.5 + 0.55) * 0.92 * speedNorm);
+        rKneeX = Math.max(0.08, (-c * 0.5 + 0.55) * 0.92 * speedNorm);
+
+        // Opposite-phase arm pump with bent elbows!
+        lArmX = -s * 0.72 * speedNorm;
+        rArmX = s * 0.72 * speedNorm;
+        lArmZ = 0.18;
+        rArmZ = -0.18;
+        lElbowX = -0.78 - Math.max(0, -s) * 0.35;
+        rElbowX = -0.78 - Math.max(0, s) * 0.35;
       } else {
-        rig.leftArm.rotation.z = 0;
-        rig.rightArm.rotation.z = 0;
+        // === RELAXED BREATHING IDLE STANCE (Never Frozen!) ===
+        const breath = Math.sin(tSec * 2.8 + rig.phaseOffset);
+        bodyY = breath * 0.025;
+        upperRotX = 0.06 + breath * 0.02;
+        lKneeX = 0.12;
+        rKneeX = 0.12;
+        lArmZ = 0.16 + breath * 0.03;
+        rArmZ = -0.16 - breath * 0.03;
+        lElbowX = -0.25;
+        rElbowX = -0.25;
       }
+
+      // === 2-PHASE KICK ANIMATION OVERLAY (Wind-Up Backswing -> Follow-Through Snap!) ===
+      if (p.kickAnim > 0) {
+        const kProg = 1 - p.kickAnim / 0.22;
+        if (kProg < 0.35) {
+          // Wind-up backswing
+          rHipX = 0.85;
+          rKneeX = 1.1;
+          upperRotY = -0.35;
+          lArmX = -0.55;
+        } else {
+          // Explosive strike follow-through
+          rHipX = -1.28;
+          rKneeX = 0.15;
+          upperRotY = 0.42;
+          upperRotX = -0.1;
+          lArmZ = 0.85;
+          rArmX = 0.45;
+        }
+      }
+
+      // Apply smooth interpolated rotations to rig joints
+      const spinExtra = p.skillTimer > 0 ? (1 - p.skillTimer / 0.45) * Math.PI * 2 : 0;
+      rig.body.rotation.y = rig.smoothYaw + spinExtra;
+      rig.body.position.y += (bodyY - rig.body.position.y) * smoothLerp;
+      rig.body.rotation.x += (bodyRotX - rig.body.rotation.x) * smoothLerp;
+      rig.body.rotation.z += (bodyRotZ - rig.body.rotation.z) * smoothLerp;
+
+      rig.upperBody.rotation.x += (upperRotX - rig.upperBody.rotation.x) * smoothLerp;
+      rig.upperBody.rotation.y += (upperRotY - rig.upperBody.rotation.y) * smoothLerp;
+
+      rig.leftLeg.rotation.x += (lHipX - rig.leftLeg.rotation.x) * smoothLerp;
+      rig.leftKnee.rotation.x += (lKneeX - rig.leftKnee.rotation.x) * smoothLerp;
+      rig.rightLeg.rotation.x += (rHipX - rig.rightLeg.rotation.x) * smoothLerp;
+      rig.rightKnee.rotation.x += (rKneeX - rig.rightKnee.rotation.x) * smoothLerp;
+
+      rig.leftArm.rotation.x += (lArmX - rig.leftArm.rotation.x) * smoothLerp;
+      rig.leftArm.rotation.z += (lArmZ - rig.leftArm.rotation.z) * smoothLerp;
+      rig.leftElbow.rotation.x += (lElbowX - rig.leftElbow.rotation.x) * smoothLerp;
+      rig.rightArm.rotation.x += (rArmX - rig.rightArm.rotation.x) * smoothLerp;
+      rig.rightArm.rotation.z += (rArmZ - rig.rightArm.rotation.z) * smoothLerp;
+      rig.rightElbow.rotation.x += (rElbowX - rig.rightElbow.rotation.x) * smoothLerp;
+
+      // Subtle Head Tracking toward the Ball!
+      const ballYaw = Math.PI / 2 - Math.atan2(ball.y - p.y, ball.x - p.x);
+      let headRel = ((ballYaw - rig.smoothYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (headRel < -Math.PI) headRel += Math.PI * 2;
+      const clampedHeadY = Math.max(-0.55, Math.min(0.55, headRel));
+      rig.headGroup.rotation.y += (clampedHeadY - rig.headGroup.rotation.y) * Math.min(1, dt * 8);
 
       rig.skillHalo.visible = p.skillTimer > 0;
       if (p.skillTimer > 0) rig.skillHalo.rotation.z += dt * 12;
@@ -1171,14 +1428,14 @@ export class BolaKampung3DWorld {
       if (p.id === ctrlId) {
         ctrlPlayer = p;
         this.ctrlRing.position.set(wx, 0.05, wz);
-        this.ctrlArrow.position.set(wx, wy + 3.4 + Math.sin(nowMs * 0.008) * 0.18, wz);
+        this.ctrlArrow.position.set(wx, wy + 3.45 + Math.sin(nowMs * 0.008) * 0.18, wz);
         this.ctrlArrow.rotation.y += dt * 3;
       }
       if (guestCtrlId && p.id === guestCtrlId) {
         this.guestRing.visible = true;
         this.guestArrow.visible = true;
         this.guestRing.position.set(wx, 0.05, wz);
-        this.guestArrow.position.set(wx, wy + 3.4 + Math.sin(nowMs * 0.008) * 0.18, wz);
+        this.guestArrow.position.set(wx, wy + 3.45 + Math.sin(nowMs * 0.008) * 0.18, wz);
       }
     }
     if (!guestCtrlId) {

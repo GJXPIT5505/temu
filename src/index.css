@@ -59,6 +59,14 @@
   font-family: "Instrument Serif", Georgia, serif;
 }
 
+.font-bola-display {
+  font-family: "Bungee", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+.font-bola-hud {
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
 /* ============================================================================
    LUXURY 3D AMBIENT STAGE & SCULPTED PORCELAIN / GOLD MATERIAL SYSTEM
    ============================================================================ */

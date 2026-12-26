@@ -1,7 +1,8 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Pause, Play, Sparkles, Volume2, Zap, Shuffle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Pause, Play, Sparkles, Volume2, VolumeX, Zap, Shuffle } from 'lucide-react';
 import type { GameComponentProps } from './ArcadeGames';
 import { playSfx, playTone } from './soundSynth';
+import { bolaAudio } from './bolaAudio';
 import type { BolaKampung3DWorld, CameraMode3D } from './BolaKampung3DScene';
 import {
   DIFFICULTY_META,
@@ -56,6 +57,8 @@ interface SimPlayer {
   stunTimer: number;
   kickAnim: number;
   walkPhase: number;
+  diveTimer: number;
+  diveDir: number;
 }
 
 interface SimBall {
@@ -138,6 +141,8 @@ function createTeamPlayers(homeTeam: KampungTeam, awayTeam: KampungTeam): SimPla
       stunTimer: 0,
       kickAnim: 0,
       walkPhase: i * 1.1,
+      diveTimer: 0,
+      diveDir: 1,
     });
   });
   awayTeam.roster.forEach((r, i) => {
@@ -163,6 +168,8 @@ function createTeamPlayers(homeTeam: KampungTeam, awayTeam: KampungTeam): SimPla
       stunTimer: 0,
       kickAnim: 0,
       walkPhase: i * 1.4,
+      diveTimer: 0,
+      diveDir: 1,
     });
   });
   return list;
@@ -178,6 +185,7 @@ function resetPositionsForKickoff(players: SimPlayer[], ball: SimBall) {
     p.vz = 0;
     p.stunTimer = 0;
     p.skillTimer = 0;
+    p.diveTimer = 0;
     p.facing = p.team === 0 ? 0 : Math.PI;
   }
   ball.x = 0;
@@ -213,6 +221,7 @@ export function BolaKampungGame({
   const [enableJedaLucu, setEnableJedaLucu] = useState(true);
   const [cameraMode, setCameraMode] = useState<CameraMode3D>('tv');
   const [paused, setPaused] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState(false);
   const [loading3D, setLoading3D] = useState(true);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -405,6 +414,7 @@ export function BolaKampungGame({
     let lastTs = performance.now();
     let hudTimer = 0;
     let mpSyncTimer = 0;
+    let chickenSoundCooldown = 0;
     let finished = false;
     let rafId = 0;
 
@@ -432,10 +442,10 @@ export function BolaKampungGame({
         shakeTimer = 0.35;
         jurusBanner = { text: jurus.name.toUpperCase() + '!', emoji: jurus.emoji, color: jurus.color };
         jurusBannerTimer = 1.6;
-        playSfx('win', 0.9);
+        bolaAudio.play('jurus', 0.88);
       } else {
         ball.activeJurus = null;
-        playSfx('drop', 0.85);
+        bolaAudio.play(powerNorm >= 0.55 ? 'kick' : 'pass', powerNorm >= 0.55 ? 0.88 : 0.7);
       }
     };
 
@@ -476,10 +486,10 @@ export function BolaKampungGame({
             ball.lastTouchTeam = p.team;
             ball.lastTouchName = p.name;
             if (p.team === 0) energy = Math.min(100, energy + 12);
-            playSfx('pop2', 0.8);
+            bolaAudio.play('pass', 0.72);
           } else if (!ball.ownerId) {
             ball.ownerId = p.id;
-            playSfx('tick', 0.6);
+            bolaAudio.play('pass', 0.55);
           }
         } else {
           // Small lunge forward
@@ -590,6 +600,7 @@ export function BolaKampungGame({
             if (goalFreezeTimer <= 0) {
               goalBanner = null;
               resetPositionsForKickoff(players, ball);
+              bolaAudio.play('whistle', 0.65);
             }
           } else {
             elapsedSec += rawDt;
@@ -613,13 +624,14 @@ export function BolaKampungGame({
                 stall: ev.stall,
               };
               jedaTimer = 4.2;
-              playSfx('pop', 0.85);
+              bolaAudio.play('whistle', 0.72);
             }
 
             // Full Time Check!
             if (elapsedSec >= matchDurationSec) {
               finished = true;
-              playSfx('win', 0.95);
+              bolaAudio.play('whistle', 0.85);
+              bolaAudio.play('goal-cheer', 0.75);
               if (isMpHost && sendMpAction) {
                 void sendMpAction('sync-match', { homeGoals, awayGoals, finish: true });
               } else {
@@ -627,7 +639,7 @@ export function BolaKampungGame({
                 const finalScore = homeGoals * 120 + (homeGoals > awayGoals ? 150 : homeGoals === awayGoals ? 75 : 40);
                 onFinish(
                   finalScore,
-                  `Laga selesai! ${homeTeam.name} ${homeGoals} â€“ ${awayGoals} ${awayTeam.name}.`,
+                  `Laga selesai! ${homeTeam.name} ${homeGoals} – ${awayGoals} ${awayTeam.name}.`,
                   won
                 );
               }
@@ -748,6 +760,7 @@ export function BolaKampungGame({
               if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
               if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
               if (p.kickAnim > 0) p.kickAnim = Math.max(0, p.kickAnim - dt);
+              if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
               if (p.z > 0 || p.vz > 0) {
                 p.z += p.vz * dt;
                 p.vz -= 620 * dt;
@@ -778,11 +791,32 @@ export function BolaKampungGame({
                 tvx = gi.dx * baseSpd;
                 tvy = gi.dy * baseSpd;
               } else if (p.role === 'gk') {
-                // Goalkeeper tracks ball Y along goal line!
+                // Goalkeeper tracks ball Y along goal line + proactive mid-air diving saves!
                 const goalX = p.team === 0 ? -PITCH_HALF_W + 26 : PITCH_HALF_W - 26;
-                const targetY = Math.max(-GOAL_HALF_H + 10, Math.min(GOAL_HALF_H - 10, ball.y * 0.85));
-                tvx = (goalX - p.x) * 4;
-                tvy = (targetY - p.y) * (3.6 * diffCfg.aiReaction);
+                const targetY = Math.max(-GOAL_HALF_H + 8, Math.min(GOAL_HALF_H - 8, ball.y * 0.88));
+                const shotApproaching =
+                  !ball.ownerId &&
+                  Math.abs(ball.x - goalX) < 195 &&
+                  Math.abs(ball.y) < GOAL_HALF_H + 35 &&
+                  (p.team === 0 ? ball.vx < -200 : ball.vx > 200);
+
+                if (shotApproaching && p.diveTimer <= 0 && Math.abs(ball.y - p.y) > 16) {
+                  p.diveTimer = 0.58;
+                  const dirSign = Math.sign(ball.y - p.y) || 1;
+                  // Dive direction in GK local right/left coordinates
+                  p.diveDir = p.team === 0 ? -dirSign : dirSign;
+                  p.vy = dirSign * 225 * diffCfg.aiReaction;
+                  playSfx('tick', 0.45);
+                }
+
+                if (p.diveTimer > 0) {
+                  tvx = (goalX - p.x) * 2.5;
+                  tvy = p.vy * 0.92;
+                } else {
+                  tvx = (goalX - p.x) * 4;
+                  tvy = (targetY - p.y) * (3.8 * diffCfg.aiReaction);
+                }
+
                 // If goalkeeper holds ball, clear it upfield quickly!
                 if (ball.ownerId === p.id) {
                   const dir = p.team === 0 ? 0 : Math.PI;
@@ -899,7 +933,7 @@ export function BolaKampungGame({
               ball.vx *= Math.pow(drag, dt * 60);
               ball.vy *= Math.pow(drag, dt * 60);
 
-              // Touchline bounce (arcade kampung flow â€” no boring throw-ins!)
+              // Touchline bounce (arcade kampung flow — no boring throw-ins!)
               if (ball.y < -PITCH_HALF_H + 8) {
                 ball.y = -PITCH_HALF_H + 8;
                 ball.vy = Math.abs(ball.vy) * 0.72;
@@ -922,7 +956,8 @@ export function BolaKampungGame({
                   };
                   goalFreezeTimer = 2.4;
                   shakeTimer = 0.4;
-                  playSfx('win', 0.95);
+                  bolaAudio.play('whistle', 0.7);
+                  bolaAudio.play('goal-cheer', 0.88);
                 } else {
                   ball.x = PITCH_HALF_W - 6;
                   ball.vx = -Math.abs(ball.vx) * 0.65;
@@ -937,7 +972,8 @@ export function BolaKampungGame({
                   };
                   goalFreezeTimer = 2.4;
                   shakeTimer = 0.4;
-                  playSfx('wrong', 0.85);
+                  bolaAudio.play('whistle', 0.7);
+                  bolaAudio.play('goal-cheer', 0.65);
                 } else {
                   ball.x = -PITCH_HALF_W + 6;
                   ball.vx = Math.abs(ball.vx) * 0.65;
@@ -967,9 +1003,11 @@ export function BolaKampungGame({
                       ball.vx = -ball.vx * 0.65;
                       ball.vy = (Math.random() - 0.5) * 240;
                       ball.activeJurus = null;
-                      jurusBanner = { text: 'TANGAN PETIR KIPER!', emoji: 'ðŸ§¤âš¡', color: '#38BDF8' };
+                      p.diveTimer = 0.58;
+                      p.diveDir = ball.vy >= 0 ? 1 : -1;
+                      jurusBanner = { text: 'TANGAN PETIR KIPER!', emoji: '🧤⚡', color: '#38BDF8' };
                       jurusBannerTimer = 1.4;
-                      playSfx('glass', 0.9);
+                      bolaAudio.play('jurus', 0.82);
                       break;
                     }
                     ball.ownerId = p.id;
@@ -989,6 +1027,7 @@ export function BolaKampungGame({
             ball.trail = ball.trail.filter((tr) => tr.alpha > 0.05);
 
             // Update wandering Kampung Chickens & Ducks!
+            if (chickenSoundCooldown > 0) chickenSoundCooldown -= rawDt;
             for (const cr of critters) {
               cr.x += cr.vx * dt;
               cr.y += cr.vy * dt;
@@ -997,6 +1036,10 @@ export function BolaKampungGame({
                 const awayAng = Math.atan2(cr.y - ball.y, cr.x - ball.x);
                 cr.vx = Math.cos(awayAng) * 75;
                 cr.vy = Math.sin(awayAng) * 75;
+                if (chickenSoundCooldown <= 0) {
+                  chickenSoundCooldown = 4.5;
+                  bolaAudio.play('chicken', 0.55);
+                }
               } else {
                 cr.vx *= 0.99;
                 cr.vy *= 0.99;
@@ -1102,6 +1145,9 @@ export function BolaKampungGame({
         try {
           world = new BolaKampung3DWorld(container, homeTeam, awayTeam, goalStyle, weather, players);
           setLoading3D(false);
+          bolaAudio.preload();
+          bolaAudio.play('whistle', 0.72);
+          bolaAudio.startAmbient(0.14);
           lastTs = performance.now();
           rafId = requestAnimationFrame(frame);
         } catch (err) {
@@ -1119,6 +1165,7 @@ export function BolaKampungGame({
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      bolaAudio.stopAmbient();
       world?.dispose();
     };
   }, [
@@ -1148,11 +1195,11 @@ export function BolaKampungGame({
           <div className="inline-block -rotate-2 rounded-md bg-[#C81E2B] border border-[#FFC107] px-3.5 py-1 text-[10px] font-black tracking-widest text-[#FFF7E8] uppercase">
             Dari Kampung Mengguncang Dunia!
           </div>
-          <h3 className="text-2xl sm:text-3xl font-black tracking-tight text-[#FAF0D7] drop-shadow">
+          <h3 className="font-bola-display text-2xl sm:text-4xl tracking-wide text-[#FAF0D7] drop-shadow-[0_3px_0_rgba(0,0,0,0.45)]">
             MAIN BOLA <span className="text-[#FFC107]">KAMPUNG</span>
           </h3>
-          <p className="text-xs font-semibold text-[#FAF0D7]/80">
-            Aturan kampung: tidak ada offside Â· 5 lawan 5 Â· 8 Jurus Spesial Â· Ayam &amp; Bebek di lapangan!
+          <p className="text-xs font-semibold text-[#FAF0D7]/85">
+            Aturan kampung: tidak ada offside · 5 lawan 5 · 8 Jurus Spesial · Ayam &amp; Bebek di lapangan!
           </p>
         </div>
 
@@ -1180,7 +1227,7 @@ export function BolaKampungGame({
                     <div>
                       <div className="text-sm font-extrabold text-[#24231F]">{t.name}</div>
                       <div className="text-[10px] font-semibold text-[#6A6357]">
-                        {t.roster.map((r) => r.name).join(' Â· ')}
+                        {t.roster.map((r) => r.name).join(' · ')}
                       </div>
                     </div>
                   </div>
@@ -1238,7 +1285,7 @@ export function BolaKampungGame({
                       : 'bg-white text-[#24231F] border-[#24231F]/12'
                   }`}
                 >
-                  {GOAL_STYLE_META[g]} {g === 'sandal-swallow' ? 'ðŸ©´' : g === 'tiang-bambu' ? 'ðŸŽ‹' : 'ðŸ¥…'}
+                  {GOAL_STYLE_META[g]} {g === 'sandal-swallow' ? '🩴' : g === 'tiang-bambu' ? '🎋' : '🥅'}
                 </button>
               ))}
             </div>
@@ -1330,7 +1377,7 @@ export function BolaKampungGame({
         <div ref={viewportRef} className="w-full aspect-[16/9] block touch-none" />
         {loading3D && !webglError && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#1C5E3A]/85 text-[#FAF0D7] text-xs font-extrabold">
-            Memuat stadion kampung 3D WebGLâ€¦
+            Memuat stadion kampung 3D WebGL…
           </div>
         )}
         {webglError && (
@@ -1341,24 +1388,36 @@ export function BolaKampungGame({
 
         {/* TOP-LEFT: Authentic Cream Scoreboard Bar + Weather Pill */}
         <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1 pointer-events-none">
-          <div className="flex items-center rounded-xl bg-[#FAF0D7]/95 border border-[#24231F]/25 shadow-md overflow-hidden text-[10px] sm:text-xs font-black text-[#24231F]">
-            <span className="px-2 sm:px-2.5 py-1 uppercase truncate max-w-[85px] sm:max-w-none">
+          <div className="font-bola-hud flex items-center rounded-xl bg-[#FAF0D7]/95 border border-[#24231F]/25 shadow-md overflow-hidden text-xs sm:text-base font-extrabold tracking-wide text-[#24231F]">
+            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-none italic">
               {homeTeam.shortName}
             </span>
-            <span className="bg-[#1C5E3A] text-white px-2 py-1 min-w-[24px] text-center">{hud.homeGoals}</span>
-            <span className="bg-[#C81E2B] text-white px-2 py-1 min-w-[24px] text-center">{hud.awayGoals}</span>
-            <span className="px-2 sm:px-2.5 py-1 uppercase truncate max-w-[85px] sm:max-w-none">
+            <span className="bg-[#1C5E3A] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.homeGoals}</span>
+            <span className="bg-[#C81E2B] text-white px-2.5 py-1 min-w-[28px] text-center">{hud.awayGoals}</span>
+            <span className="px-2 sm:px-3 py-1 uppercase truncate max-w-[92px] sm:max-w-none italic">
               {awayTeam.shortName}
             </span>
-            <span className="bg-[#24231F] text-[#FFC107] px-2 py-1">{hud.minute}&apos;</span>
+            <span className="bg-[#24231F] text-[#FFC107] px-2.5 py-1">{hud.minute}&apos;</span>
           </div>
           <span className="rounded-lg bg-[#24231F]/80 text-[#FAF0D7] px-2 py-0.5 text-[9.5px] font-bold">
-            {WEATHER_META[weather].icon} {WEATHER_META[weather].label} Â· {GOAL_STYLE_META[goalStyle]}
+            {WEATHER_META[weather].icon} {WEATHER_META[weather].label} · {GOAL_STYLE_META[goalStyle]}
           </span>
         </div>
 
-        {/* TOP-RIGHT: Camera Switch (C) & Pause (Esc) */}
+        {/* TOP-RIGHT: Sound Mute, Camera Switch (C) & Pause (Esc) */}
         <div className="absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !sfxMuted;
+              setSfxMuted(next);
+              bolaAudio.setMuted(next);
+            }}
+            title={sfxMuted ? 'Nyalakan Efek Suara Bola' : 'Bisukan Efek Suara Bola'}
+            className="rounded-xl bg-[#FAF0D7]/95 hover:bg-[#FFC107] border border-[#24231F]/25 p-1.5 text-[#24231F] shadow"
+          >
+            {sfxMuted ? <VolumeX className="h-3.5 w-3.5 text-[#C81E2B]" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1425,7 +1484,7 @@ export function BolaKampungGame({
         >
           <span>{currentJurus.emoji}</span>
           <span>
-            {currentJurus.name} Â· U Â· {currentJurus.cost}%
+            {currentJurus.name} · U · {currentJurus.cost}%
           </span>
         </button>
 
@@ -1447,13 +1506,13 @@ export function BolaKampungGame({
         {hud.goalBanner && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/25">
             <div className="-rotate-6 rounded-2xl bg-gradient-to-b from-[#FFE066] to-[#F59E0B] border-4 border-[#18181B] px-7 py-2 shadow-2xl">
-              <span className="text-4xl sm:text-6xl font-black tracking-tight text-[#18181B]">GOL!</span>
+              <span className="font-bola-display text-4xl sm:text-6xl tracking-wide text-[#18181B]">GOL!</span>
             </div>
-            <div className="mt-2 text-2xl sm:text-4xl font-black text-white drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]">
+            <div className="font-bola-display mt-2 text-2xl sm:text-4xl text-white drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]">
               {hud.goalBanner.scorer}
             </div>
             <span className="mt-1 rounded-full bg-[#18181B]/90 border border-[#FFC107] px-4 py-1 text-xs font-extrabold text-[#FFC107]">
-              {hud.goalBanner.teamName} Â· menit {hud.goalBanner.minute}&apos; Â· SIUUU!
+              {hud.goalBanner.teamName} · menit {hud.goalBanner.minute}&apos; · SIUUU!
             </span>
           </div>
         )}
@@ -1471,10 +1530,10 @@ export function BolaKampungGame({
               <span className="inline-block rounded-full bg-[#C81E2B] text-white px-3 py-0.5 text-[10px] font-black uppercase">
                 {hud.jedaLucu.stall}
               </span>
-              <h4 className="text-xl font-black text-[#24231F]">{hud.jedaLucu.title}</h4>
+              <h4 className="font-bola-display text-lg text-[#24231F]">{hud.jedaLucu.title}</h4>
               <p className="text-xs font-bold text-[#6A6357]">{hud.jedaLucu.subtitle}</p>
               <span className="inline-block pt-1 text-[11px] font-black text-[#1C5E3A] underline">
-                Klik di mana saja untuk lanjut main â†’
+                Klik di mana saja untuk lanjut main →
               </span>
             </div>
           </div>
@@ -1626,8 +1685,8 @@ export function BolaKampungGame({
         <p className="hidden md:flex items-center justify-between mt-2.5 pt-2 border-t border-[#24231F]/8 text-[11px] font-semibold text-[#6A6357]">
           <span>
             <Sparkles className="h-3 w-3 inline mr-1 text-[#C81E2B]" />
-            Keyboard: <strong>WASD/Panah</strong> Gerak Â· <strong>Enter (tahan)</strong> Tembak Â· <strong>J</strong> Oper/Rebut Â·{' '}
-            <strong>Q</strong> Gocek Â· <strong>Shift</strong> Lari Â· <strong>Spasi/U</strong> Jurus Â· <strong>E</strong> Ganti Â·{' '}
+            Keyboard: <strong>WASD/Panah</strong> Gerak · <strong>Enter (tahan)</strong> Tembak · <strong>J</strong> Oper/Rebut ·{' '}
+            <strong>Q</strong> Gocek · <strong>Shift</strong> Lari · <strong>Spasi/U</strong> Jurus · <strong>E</strong> Ganti ·{' '}
             <strong>C</strong> Kamera
           </span>
           <span className="inline-flex items-center gap-1 text-[#1C5E3A] font-bold">
