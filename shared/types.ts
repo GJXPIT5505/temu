@@ -259,7 +259,8 @@ export type GameId =
   | 'virtual-nongkrong'
   | 'bikin-cerita-bareng'
   | 'kartu-satu'
-  | 'catur-nusantara';
+  | 'catur-nusantara'
+  | 'bilyar-nusantara';
 
 export interface GameMeta {
   id: GameId;

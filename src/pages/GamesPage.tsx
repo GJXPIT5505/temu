@@ -41,6 +41,7 @@ import {
 } from '../games/PartyAndCanvasGames';
 import { KartuSatuGame } from '../games/KartuSatuGame';
 import { CaturNusantaraGame } from '../games/CaturNusantaraGame';
+import { BilyarNusantaraGame } from '../games/BilyarNusantaraGame';
 import { renderSocialOrDeckGame } from '../games/SocialAndDeckGames';
 import { GameIllustration } from '../components/GameIllustrations';
 import { Tilt3D } from '../components/Tilt3D';
@@ -79,6 +80,7 @@ const CARD_THEME: Record<
 };
 
 const POPULAR_RIBBONS: Partial<Record<GameId, { text: string; bg: string }>> = {
+  'bilyar-nusantara': { text: 'BARU · BILYAR 3D', bg: 'bg-[#1D5E44]' },
   'catur-nusantara': { text: 'BARU · CATUR 3D', bg: 'bg-[#264A3D]' },
   'kartu-satu': { text: 'BARU · KARTU UNO', bg: 'bg-[#DC3545]' },
   'impostor-nusantara': { text: '#1 TERPOPULER', bg: 'bg-[#C96B45]' },
@@ -687,6 +689,8 @@ function GameArena({ gameId, onExit }: { gameId: GameId; onExit: () => void }) {
         return <KartuSatuGame key={playKey} {...gameProps} />;
       case 'catur-nusantara':
         return <CaturNusantaraGame key={playKey} {...gameProps} />;
+      case 'bilyar-nusantara':
+        return <BilyarNusantaraGame key={playKey} {...gameProps} />;
       default:
         return <React.Fragment key={playKey}>{renderSocialOrDeckGame(gameId, gameProps)}</React.Fragment>;
     }

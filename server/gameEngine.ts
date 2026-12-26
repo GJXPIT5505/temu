@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import type { AuthoritativeGameSession, GameId, GamePlayerState, SessionLength } from '../shared/types.ts';
 import { isAnswerMatch } from '../shared/answerMatch.ts';
 import { applyChessMove, createInitialChessState, type ChessState } from '../shared/chessEngine.ts';
+import {
+  createInitialBilliardsState,
+  simulateFullBilliardsShot,
+  type BilliardsState,
+  type ShotPlayback,
+} from '../shared/billiardsEngine.ts';
 import { DRAW_WORDS_ID, IMPOSTOR_PAIRS_ID, QUIZ_NUSANTARA_POOL } from '../src/games/gameDecks.ts';
 
 export type UnoColor = 'red' | 'yellow' | 'green' | 'blue' | 'wild';
@@ -436,6 +442,19 @@ export class AuthoritativeGameEngine {
         blackUserId,
         chess,
         drawOfferBy: null as string | null,
+      };
+    } else if (gameId === 'bilyar-nusantara') {
+      const p0Id = internal.pub.players[0].userId;
+      const p1Id = internal.pub.players[1]?.userId ?? null;
+      const compact = internal.pub.sessionLength === 'short';
+      const billiards = createInitialBilliardsState(compact);
+      internal.pub.turnUserId = p0Id;
+      internal.pub.state = {
+        seed,
+        playerIds: [p0Id, p1Id] as [string, string | null],
+        billiards,
+        lastShot: null as ShotPlayback | null,
+        shotSeq: 0,
       };
     } else {
       internal.pub.turnUserId = internal.pub.players[0].userId;
@@ -979,6 +998,76 @@ export class AuthoritativeGameEngine {
             if (wp) wp.score += 300;
             if (lp && lp.userId !== wp?.userId) lp.score += 50;
           }
+          internal.pub.status = 'results';
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+    }
+
+    // 5d. BILYAR NUSANTARA 3D (Authoritative Deterministic 8-Ball Physics)
+    if (gameId === 'bilyar-nusantara') {
+      const st = internal.pub.state as {
+        playerIds: [string, string | null];
+        billiards: BilliardsState;
+        lastShot: ShotPlayback | null;
+        shotSeq: number;
+      };
+      const [p0Id, p1Id] = st.playerIds;
+      const p0Name = internal.pub.players.find((p) => p.userId === p0Id)?.displayName ?? 'Pemain 1';
+      const p1Name = p1Id
+        ? internal.pub.players.find((p) => p.userId === p1Id)?.displayName ?? 'Pemain 2'
+        : 'Latihan';
+
+      if (action.type === 'resign') {
+        if (userId !== p0Id && userId !== p1Id) return { error: 'Penonton tidak bisa menyerah.' };
+        const winnerIdx: 0 | 1 = userId === p0Id && p1Id ? 1 : 0;
+        const winId = winnerIdx === 0 ? p0Id : p1Id;
+        st.billiards = {
+          ...st.billiards,
+          status: 'finished',
+          winner: winnerIdx,
+          lastMessage: `${player.displayName} menyerah! ${winnerIdx === 0 ? p0Name : p1Name} menang.`,
+        };
+        if (winId) {
+          const wp = internal.pub.players.find((p) => p.userId === winId);
+          if (wp) wp.score += 250;
+        }
+        internal.pub.status = 'results';
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (action.type === 'shoot') {
+        const expectedId = st.billiards.turn === 0 ? p0Id : p1Id ?? p0Id;
+        if (userId !== expectedId) {
+          return { error: 'Bukan giliranmu menyodok.' };
+        }
+        const vx = Number(action.payload?.vx);
+        const vy = Number(action.payload?.vy);
+        if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
+          return { error: 'Vektor sodokan tidak valid.' };
+        }
+        const sim = simulateFullBilliardsShot(st.billiards, vx, vy, [p0Name, p1Name]);
+        if ('error' in sim) return { error: sim.error };
+
+        st.shotSeq += 1;
+        st.lastShot = {
+          shotId: st.shotSeq,
+          shooter: st.billiards.turn,
+          vx: sim.vx,
+          vy: sim.vy,
+          startBalls: sim.startBalls,
+        };
+        st.billiards = sim.nextState;
+        internal.pub.round = st.billiards.shotCount;
+        internal.pub.turnUserId = st.billiards.turn === 0 ? p0Id : p1Id ?? p0Id;
+
+        // Sync live player scores from authoritative billiards scores
+        const p0 = internal.pub.players.find((p) => p.userId === p0Id);
+        const p1 = p1Id ? internal.pub.players.find((p) => p.userId === p1Id) : undefined;
+        if (p0) p0.score = st.billiards.scores[0];
+        if (p1 && p1.userId !== p0?.userId) p1.score = st.billiards.scores[1];
+
+        if (st.billiards.status === 'finished') {
           internal.pub.status = 'results';
         }
         return { session: this.getSanitizedSession(sessionId)! };

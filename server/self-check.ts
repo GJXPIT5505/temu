@@ -13,6 +13,11 @@ import {
   createInitialChessState,
   squareToIndex,
 } from '../shared/chessEngine.ts';
+import {
+  chooseBestBilliardsShot,
+  createInitialBilliardsState,
+  simulateFullBilliardsShot,
+} from '../shared/billiardsEngine.ts';
 
 async function runChecks() {
   console.log('Running TEMU authoritative server self-checks...');
@@ -221,6 +226,33 @@ async function runChecks() {
     payload: { from: squareToIndex('e2'), to: squareToIndex('e4') },
   });
   assert.equal(goodOpen.session?.turnUserId, 'cb', 'Valid White e2-e4 move must pass turn to Black');
+
+  // 3g. Bilyar Nusantara 3D (Deterministic physics break shot, AI bot, and MP server validation)
+  const bInit = createInitialBilliardsState(false);
+  assert.equal(bInit.balls.length, 16, 'Standard 8-ball rack must have 16 balls (cue + 15)');
+  const bSim = simulateFullBilliardsShot(bInit, 22, 0.2, ['P1', 'P2']);
+  assert.ok(!('error' in bSim), 'Break shot simulation must succeed');
+  if (!('error' in bSim)) {
+    assert.equal(bSim.nextState.shotCount, 1, 'Shot count must increment to 1');
+    const movedBalls = bSim.nextState.balls.filter((b, i) => b.x !== bInit.balls[i].x || b.y !== bInit.balls[i].y);
+    assert.ok(movedBalls.length >= 4, 'Break shot must scatter multiple rack balls');
+  }
+  const botPoolShot = chooseBestBilliardsShot(bInit, 'medium');
+  assert.ok(Math.hypot(botPoolShot.vx, botPoolShot.vy) >= 4, 'Pool AI must return a valid shot velocity');
+
+  const poolS = engine.createSession('bilyar-nusantara', {
+    userId: 'bp1',
+    displayName: 'Budi',
+    avatarSeed: 'bp1',
+    avatarColor: '#264A3D',
+  });
+  engine.joinSession(poolS.code, { userId: 'bp2', displayName: 'Rina', avatarSeed: 'bp2', avatarColor: '#C96B45' });
+  const startedPool = engine.startSession(poolS.sessionId, 'bp1');
+  assert.equal(startedPool.session?.turnUserId, 'bp1', 'Player 1 breaks first in Bilyar Nusantara');
+  const poolWrongTurn = engine.handleAction(poolS.sessionId, 'bp2', { type: 'shoot', payload: { vx: 18, vy: 0 } });
+  assert.ok(poolWrongTurn.error, 'Player 2 must not shoot on Player 1 turn');
+  const poolShotRes = engine.handleAction(poolS.sessionId, 'bp1', { type: 'shoot', payload: { vx: 20, vy: 0.1 } });
+  assert.ok(!poolShotRes.error && poolShotRes.session, 'Valid server billiards shot must succeed');
 
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);

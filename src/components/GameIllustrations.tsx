@@ -77,6 +77,40 @@ export const GameIllustration = React.memo(function GameIllustration({
 
   const renderArt = () => {
     switch (gameId) {
+      // 00. BILYAR NUSANTARA 3D — Emerald pool table, 8-ball, glossy balls & wooden cue stick
+      case 'bilyar-nusantara':
+        return (
+          <g>
+            {/* 3D Wood Pool Table Frame */}
+            <rect x="16" y="22" width="128" height="72" rx="14" fill="#5C361B" stroke="#24231F" strokeWidth="2.4" />
+            <rect x="24" y="30" width="112" height="56" rx="8" fill="#1F6D4D" stroke="#D9B272" strokeWidth="1.6" />
+            {/* 6 Corner/Side Pockets */}
+            {[
+              [26, 32],
+              [80, 30],
+              [134, 32],
+              [26, 84],
+              [80, 86],
+              [134, 84],
+            ].map(([px, py]) => (
+              <circle key={`${px}-${py}`} cx={px} cy={py} r="5" fill="#18181B" stroke="#F4C66A" strokeWidth="1" />
+            ))}
+            {/* Cue Stick angled */}
+            <line x1="20" y1="88" x2="62" y2="63" stroke="#E5B975" strokeWidth="5" strokeLinecap="round" />
+            <line x1="20" y1="88" x2="38" y2="77" stroke="#3B2314" strokeWidth="5.4" strokeLinecap="round" />
+            {/* White Cue Ball */}
+            <circle cx="72" cy="58" r="10" fill="#FFFDF8" stroke="#24231F" strokeWidth="2" />
+            <circle cx="69" cy="54" r="2.5" fill="#FFFFFF" />
+            {/* Hero 8-Ball with Cute Face */}
+            <circle cx="102" cy="55" r="14" fill="#24231F" stroke="#F4C66A" strokeWidth="1.8" />
+            <circle cx="102" cy="52" r="6.5" fill="#FFFDF8" />
+            <text x="102" y="55" textAnchor="middle" fontSize="9.5" fontWeight="900" fill="#24231F">8</text>
+            {/* Colored Accent Balls */}
+            <circle cx="118" cy="70" r="8" fill="#DC2626" stroke="#24231F" strokeWidth="1.8" />
+            <circle cx="117" cy="43" r="8" fill="#F4C21D" stroke="#24231F" strokeWidth="1.8" />
+          </g>
+        );
+
       // 0a. CATUR NUSANTARA — Luxury 3D chessboard corner + royal King & cute Knight
       case 'catur-nusantara':
         return (

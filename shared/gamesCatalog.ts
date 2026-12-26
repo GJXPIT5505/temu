@@ -8,7 +8,27 @@ export const GAME_CATEGORIES: GameCategory[] = [
 ];
 
 export const GAMES_CATALOG: GameMeta[] = [
-  // ===================== PARTY GAMES (1-12) =====================
+  // ===================== PARTY GAMES (1-13) =====================
+  {
+    id: 'bilyar-nusantara',
+    title: 'Bilyar Nusantara 3D',
+    category: 'Mini Arcade',
+    tagline: '8-Ball Pool 3D dengan fisika nyata! Bidik, atur tenaga stik, dan masukkan Bola 8!',
+    description:
+      'Meja bilyar 8-Ball klasik berlapis kayu mahoni & felt zamrud 3D! Lengkap dengan garis bidik laser & prediksi arah bola, aturan resmi Bola Polos (1–7) vs Belang (9–15) dan Bola 8 penentu kemenangan — bisa Solo vs Bot atau Duel Multiplayer Otoritatif.',
+    instructions: [
+      'Geser jari atau klik di meja untuk mengarahkan garis bidik laser & stik kayu 3D.',
+      'Atur tenaga sodokan di slider power (atau tarik mundur dari bola putih), lalu tekan SODOK!',
+      'Masukkan semua bola kelompokmu (Polos 1–7 atau Belang 9–15), lalu masukkan Bola 8 hitam terakhir untuk menang!',
+    ],
+    minPlayers: 1,
+    maxPlayers: 2,
+    durationLabel: '5-15 mnt',
+    accent: 'forest',
+    badge: 'BARU · Bilyar 3D',
+    supportsMultiplayer: true,
+    featured: true,
+  },
   {
     id: 'catur-nusantara',
     title: 'Catur Nusantara',
