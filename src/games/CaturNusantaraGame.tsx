@@ -567,11 +567,11 @@ export function CaturNusantaraGame({
             <div
               className="rounded-[1.6rem] bg-gradient-to-b from-[#785334] via-[#4F351E] to-[#2E1E10] border-2 border-[#D9B272] p-2.5 sm:p-3.5 transition-transform duration-500 ease-out shadow-[0_12px_0_#1D1209,0_30px_54px_-16px_rgba(24,14,6,0.68),inset_0_2px_2px_rgba(255,240,205,0.38)]"
               style={{
-                transform: is3DView ? 'rotateX(16deg)' : 'rotateX(0deg)',
+                transform: is3DView ? 'rotateX(10deg)' : 'rotateX(0deg)',
                 transformStyle: 'preserve-3d',
               }}
             >
-              <div className="grid grid-cols-8 aspect-square rounded-xl overflow-hidden border-2 border-[#26180C] shadow-[inset_0_4px_12px_rgba(0,0,0,0.45)]">
+              <div className="grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-[#26180C] shadow-[inset_0_4px_12px_rgba(0,0,0,0.45)]">
                 {displaySquares.map((sq, displayIdx) => {
                   const r = Math.floor(sq / 8);
                   const c = sq % 8;
@@ -606,7 +606,7 @@ export function CaturNusantaraGame({
                       key={sq}
                       type="button"
                       onClick={() => handleSquareClick(sq)}
-                      className={`relative flex items-center justify-center p-0 border-0 rounded-none! shadow-none! select-none touch-manipulation transition-colors ${sqBg} ${
+                      className={`relative w-full h-full aspect-square min-w-0 min-h-0 flex items-center justify-center p-0 border-0 rounded-none! shadow-none! select-none touch-manipulation transition-colors ${sqBg} ${
                         canIMoveNow && ((piece && piece.color === chess.turn) || isLegalTarget)
                           ? 'cursor-pointer'
                           : 'cursor-default'
@@ -651,10 +651,10 @@ export function CaturNusantaraGame({
                           style={{
                             transform: isSelected
                               ? is3DView
-                                ? 'rotateX(-16deg) translateY(-6px) scale(1.12)'
+                                ? 'rotateX(-10deg) translateY(-5px) scale(1.12)'
                                 : 'translateY(-4px) scale(1.1)'
                               : is3DView
-                                ? 'rotateX(-16deg) translateY(-2px)'
+                                ? 'rotateX(-10deg) translateY(-1.5px)'
                                 : 'none',
                           }}
                         >
