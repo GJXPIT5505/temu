@@ -456,6 +456,25 @@ export class AuthoritativeGameEngine {
         lastShot: null as ShotPlayback | null,
         shotSeq: 0,
       };
+    } else if (gameId === 'bola-kampung') {
+      const homeUserId = internal.pub.players[0].userId;
+      const awayUserId = internal.pub.players[1]?.userId ?? null;
+      const durationSec =
+        internal.pub.sessionLength === 'short' ? 120 : internal.pub.sessionLength === 'long' ? 300 : 180;
+      internal.pub.turnUserId = homeUserId;
+      internal.pub.state = {
+        seed,
+        homeUserId,
+        awayUserId,
+        homeTeamId: 'semangka',
+        awayTeamId: 'pisang',
+        goalStyle: 'sandal-swallow',
+        weather: 'cerah',
+        durationSec,
+        scores: [0, 0] as [number, number],
+        guestInput: { dx: 0, dy: 0, sprint: false, action: null as string | null, seq: 0 },
+        snapshot: null as Record<string, unknown> | null,
+      };
     } else {
       internal.pub.turnUserId = internal.pub.players[0].userId;
       internal.pub.state = {
@@ -1068,6 +1087,56 @@ export class AuthoritativeGameEngine {
         if (p1 && p1.userId !== p0?.userId) p1.score = st.billiards.scores[1];
 
         if (st.billiards.status === 'finished') {
+          internal.pub.status = 'results';
+        }
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+    }
+
+    // 5e. MAIN BOLA KAMPUNG 3D (Real-Time 1v1 Host-Authoritative Sync)
+    if (gameId === 'bola-kampung') {
+      const st = internal.pub.state as {
+        homeUserId: string;
+        awayUserId: string | null;
+        homeTeamId: string;
+        awayTeamId: string;
+        goalStyle: string;
+        weather: string;
+        durationSec: number;
+        scores: [number, number];
+        guestInput: { dx: number; dy: number; sprint: boolean; action: string | null; seq: number };
+        snapshot: Record<string, unknown> | null;
+      };
+
+      if (action.type === 'guest-input' && userId === st.awayUserId) {
+        const p = action.payload ?? {};
+        const dx = Math.max(-1, Math.min(1, Number(p.dx ?? 0) || 0));
+        const dy = Math.max(-1, Math.min(1, Number(p.dy ?? 0) || 0));
+        st.guestInput = {
+          dx,
+          dy,
+          sprint: Boolean(p.sprint),
+          action: typeof p.action === 'string' ? p.action.slice(0, 20) : null,
+          seq: Number(p.seq ?? (st.guestInput.seq + 1)),
+        };
+        return { session: this.getSanitizedSession(sessionId)! };
+      }
+
+      if (action.type === 'sync-match' && userId === st.homeUserId) {
+        const p = action.payload ?? {};
+        const homeGoals = Math.max(0, Math.min(50, Math.floor(Number(p.homeGoals ?? st.scores[0]) || 0)));
+        const awayGoals = Math.max(0, Math.min(50, Math.floor(Number(p.awayGoals ?? st.scores[1]) || 0)));
+        st.scores = [homeGoals, awayGoals];
+        if (p.snapshot && typeof p.snapshot === 'object') {
+          st.snapshot = p.snapshot as Record<string, unknown>;
+        }
+        const homeP = internal.pub.players.find((pl) => pl.userId === st.homeUserId);
+        const awayP = st.awayUserId ? internal.pub.players.find((pl) => pl.userId === st.awayUserId) : undefined;
+        if (homeP) homeP.score = homeGoals * 100;
+        if (awayP && awayP.userId !== homeP?.userId) awayP.score = awayGoals * 100;
+        if (p.finish) {
+          if (homeP && homeGoals > awayGoals) homeP.score += 150;
+          if (awayP && awayGoals > homeGoals) awayP.score += 150;
           internal.pub.status = 'results';
         }
         return { session: this.getSanitizedSession(sessionId)! };

@@ -8,7 +8,27 @@ export const GAME_CATEGORIES: GameCategory[] = [
 ];
 
 export const GAMES_CATALOG: GameMeta[] = [
-  // ===================== PARTY GAMES (1-13) =====================
+  // ===================== PARTY GAMES (1-14) =====================
+  {
+    id: 'bola-kampung',
+    title: 'Main Bola Kampung 3D',
+    category: 'Mini Arcade',
+    tagline: 'Dari kampung mengguncang dunia! Sepak bola 5v5 gawang Sandal Swallow & 8 Jurus Spesial!',
+    description:
+      'Sepak bola kampung 3D ala Indonesia banget! Main 5 lawan 5 di rumput kampung ditemani warung Warmindo, Es Teh Solo, Tahu Bulat, ayam & bebek lewat di lapangan, jeda lucu beli es teh, gawang Sandal Swallow, dan 8 Jurus Spesial (Tendangan Harimau, Petir, Api, Pisang, Tornado, Naga, Hantu, Meteor)! Aturan kampung: tidak ada offside.',
+    instructions: [
+      'Gerak pakai WASD / Panah (atau joystick di layar HP). Tahan Enter / tombol Tembak buat tendangan keras!',
+      'Tekan J (Oper/Rebut), Q (Gocek ala Ronaldinho), Shift (Lari), E (Ganti Pemain), dan C (Ganti Kamera).',
+      'Kumpulkan Energi lewat operan & tembakan, lalu tekan Spasi/U (tombol Jurus) buat Tendangan Harimau, Petir, Api, dll.!',
+    ],
+    minPlayers: 1,
+    maxPlayers: 2,
+    durationLabel: '2-5 mnt',
+    accent: 'yellow',
+    badge: 'BARU · Bola Kampung',
+    supportsMultiplayer: true,
+    featured: true,
+  },
   {
     id: 'bilyar-nusantara',
     title: 'Bilyar Nusantara 3D',

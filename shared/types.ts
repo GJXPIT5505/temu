@@ -260,7 +260,8 @@ export type GameId =
   | 'bikin-cerita-bareng'
   | 'kartu-satu'
   | 'catur-nusantara'
-  | 'bilyar-nusantara';
+  | 'bilyar-nusantara'
+  | 'bola-kampung';
 
 export interface GameMeta {
   id: GameId;

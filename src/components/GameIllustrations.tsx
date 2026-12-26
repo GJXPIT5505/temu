@@ -77,6 +77,34 @@ export const GameIllustration = React.memo(function GameIllustration({
 
   const renderArt = () => {
     switch (gameId) {
+      // 000. MAIN BOLA KAMPUNG 3D — Kampung grass field, Sandal Swallow goalposts, soccer ball & chicken!
+      case 'bola-kampung':
+        return (
+          <g>
+            {/* Afternoon Golden Sky + Lush Kampung Pitch */}
+            <rect x="10" y="12" width="140" height="90" rx="16" fill="#7DD3FC" stroke="#24231F" strokeWidth="2.2" />
+            <rect x="10" y="54" width="140" height="48" rx="12" fill="#398A3F" stroke="#24231F" strokeWidth="2.2" />
+            {/* Mini Red-Yellow Warmindo Roof in Background */}
+            <rect x="24" y="34" width="38" height="22" rx="4" fill="#FACC15" stroke="#24231F" strokeWidth="1.6" />
+            <rect x="21" y="28" width="44" height="9" rx="3" fill="#C81E2B" stroke="#24231F" strokeWidth="1.6" />
+            {/* Iconic Sandal Swallow Goalposts (Blue & Red Flip-Flops!) */}
+            <rect x="114" y="42" width="11" height="26" rx="5.5" fill="#FFFFFF" stroke="#24231F" strokeWidth="1.8" />
+            <path d="M116 58 L119.5 48 L123 58" fill="none" stroke="#1D4ED8" strokeWidth="2.2" strokeLinecap="round" />
+            <rect x="132" y="48" width="11" height="26" rx="5.5" fill="#FFFFFF" stroke="#24231F" strokeWidth="1.8" />
+            <path d="M134 64 L137.5 54 L141 64" fill="none" stroke="#DC2626" strokeWidth="2.2" strokeLinecap="round" />
+            {/* Blazing Jurus Fire Trail */}
+            <path d="M36 76 Q58 62 76 68" stroke="#F59E0B" strokeWidth="7" strokeLinecap="round" opacity="0.7" />
+            {/* Classic Hex Soccer Ball with Cute Wink */}
+            <circle cx="80" cy="68" r="16" fill="#FFFDF8" stroke="#24231F" strokeWidth="2.2" />
+            <circle cx="71" cy="59" r="3.2" fill="#24231F" />
+            <circle cx="89" cy="60" r="3.2" fill="#24231F" />
+            <CuteFace cx={80} cy={70} scale={0.78} mood="wink" />
+            {/* Tiny Kampung Chicken spectator */}
+            <circle cx="42" cy="84" r="6" fill="#FFFDF8" stroke="#24231F" strokeWidth="1.6" />
+            <path d="M40 77 L42 74 L44 77" fill="#DC2626" />
+          </g>
+        );
+
       // 00. BILYAR NUSANTARA 3D — Emerald pool table, 8-ball, glossy balls & wooden cue stick
       case 'bilyar-nusantara':
         return (

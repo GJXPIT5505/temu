@@ -254,6 +254,32 @@ async function runChecks() {
   const poolShotRes = engine.handleAction(poolS.sessionId, 'bp1', { type: 'shoot', payload: { vx: 20, vy: 0.1 } });
   assert.ok(!poolShotRes.error && poolShotRes.session, 'Valid server billiards shot must succeed');
 
+  // 3h. Main Bola Kampung 3D (Real-time 1v1 multiplayer input & match score sync)
+  const bolaS = engine.createSession('bola-kampung', {
+    userId: 'bk1',
+    displayName: 'Ronaldo Kampung',
+    avatarSeed: 'bk1',
+    avatarColor: '#1E824C',
+  });
+  engine.joinSession(bolaS.code, { userId: 'bk2', displayName: 'Messi Pisang', avatarSeed: 'bk2', avatarColor: '#F4C21D' });
+  const startedBola = engine.startSession(bolaS.sessionId, 'bk1');
+  assert.equal(startedBola.session?.state.homeUserId, 'bk1', 'Host must be Home team in Bola Kampung');
+  const gIn = engine.handleAction(bolaS.sessionId, 'bk2', {
+    type: 'guest-input',
+    payload: { dx: -1, dy: 0.5, sprint: true, action: 'shoot', seq: 1 },
+  });
+  assert.ok(!gIn.error && (gIn.session?.state.guestInput as { seq: number }).seq === 1, 'Guest input must sync');
+  const syncGoal = engine.handleAction(bolaS.sessionId, 'bk1', {
+    type: 'sync-match',
+    payload: { homeGoals: 2, awayGoals: 1, finish: true },
+  });
+  assert.equal(syncGoal.session?.status, 'results', 'Match finish must move Bola Kampung session to results');
+  assert.equal(
+    syncGoal.session?.players.find((p) => p.userId === 'bk1')?.score,
+    350,
+    'Home winner (2 goals + 150 win bonus) must score 350'
+  );
+
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);
   const { httpServer } = createTemuServer({ moderationFilePath: tmpModerationFile });
