@@ -5,6 +5,7 @@ import {
   type PhotoAdjustments,
   type PhotoboothEditorState,
   type PhotoboothTemplate,
+  type StickerOverlayItem,
   type StripLayoutId,
 } from '../../shared/photoboothTypes';
 
@@ -21,6 +22,26 @@ export interface StripMetrics {
   slots: StripSlotRect[];
   headerH: number;
   footerH: number;
+}
+
+const imageCache = new Map<string, Promise<HTMLImageElement>>();
+
+function loadImageCached(src: string): Promise<HTMLImageElement> {
+  if (!src.startsWith('data:')) {
+    const cached = imageCache.get(src);
+    if (cached) return cached;
+  }
+  const p = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = src;
+  });
+  if (!src.startsWith('data:')) {
+    imageCache.set(src, p);
+  }
+  return p;
 }
 
 export function buildCssFilter(adj: PhotoAdjustments): string {
@@ -160,16 +181,6 @@ export function computeStripMetrics(
   return { width, height, slots, headerH, footerH };
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(e);
-    img.src = src;
-  });
-}
-
 function roundRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -223,7 +234,7 @@ export async function composeMultiUserShot(
   const imgs = await Promise.all(
     submissions.map(async (s) => {
       try {
-        return { img: await loadImage(s.dataUrl), name: s.displayName };
+        return { img: await loadImageCached(s.dataUrl), name: s.displayName };
       } catch {
         return null;
       }
@@ -242,13 +253,11 @@ export async function composeMultiUserShot(
     ctx.rect(x, y, cellW, cellH);
     ctx.clip();
 
-    // Object-fit cover
     const scale = Math.max(cellW / entry.img.width, cellH / entry.img.height);
     const dw = entry.img.width * scale;
     const dh = entry.img.height * scale;
     ctx.drawImage(entry.img, x + (cellW - dw) / 2, y + (cellH - dh) / 2, dw, dh);
 
-    // Subtle participant pill in bottom-left of split
     ctx.fillStyle = 'rgba(24, 24, 27, 0.52)';
     const label = entry.name.slice(0, 14);
     ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -272,7 +281,6 @@ function drawTemplateBackgroundAndOrnaments(
 ) {
   const { width, height, headerH, footerH } = metrics;
 
-  // Base background (solid or rich gradient)
   if (customBgColor) {
     ctx.fillStyle = customBgColor;
     ctx.fillRect(0, 0, width, height);
@@ -284,7 +292,6 @@ function drawTemplateBackgroundAndOrnaments(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Template-specific signature ornaments (affecting final HD export!)
   ctx.save();
   if (tpl.ornamentStyle === 'classic') {
     ctx.strokeStyle = tpl.borderColor;
@@ -296,19 +303,16 @@ function drawTemplateBackgroundAndOrnaments(
     roundRectPath(ctx, 30, 30, width - 60, height - 60, 16);
     ctx.stroke();
   } else if (tpl.ornamentStyle === 'film') {
-    // 35mm authentic film strip sprocket holes left & right
     ctx.fillStyle = '#0A0908';
     ctx.fillRect(0, 0, 56, height);
     ctx.fillRect(width - 56, 0, 56, height);
     ctx.fillStyle = '#F5DFB8';
-    const step = 64;
-    for (let y = 26; y < height - 30; y += step) {
+    for (let y = 26; y < height - 30; y += 64) {
       roundRectPath(ctx, 14, y, 28, 36, 6);
       ctx.fill();
       roundRectPath(ctx, width - 42, y, 28, 36, 6);
       ctx.fill();
     }
-    // Film edge markings
     ctx.fillStyle = tpl.accentColor;
     ctx.font = '700 18px ui-monospace, monospace';
     ctx.textAlign = 'center';
@@ -317,10 +321,9 @@ function drawTemplateBackgroundAndOrnaments(
       ctx.fillText(`${String(i + 1).padStart(2, '0')}A`, s.x + 28, s.y - 8);
     }
   } else if (tpl.ornamentStyle === 'news') {
-    // Subtle paper grain dots + double black editorial borders
     ctx.fillStyle = 'rgba(36, 35, 31, 0.04)';
     for (let y = 12; y < height; y += 22) {
-      for (let x = (y % 44 === 0 ? 10 : 21); x < width; x += 26) {
+      for (let x = y % 44 === 0 ? 10 : 21; x < width; x += 26) {
         ctx.fillRect(x, y, 2, 2);
       }
     }
@@ -329,14 +332,12 @@ function drawTemplateBackgroundAndOrnaments(
     ctx.strokeRect(24, 24, width - 48, height - 48);
     ctx.lineWidth = 2;
     ctx.strokeRect(34, 34, width - 68, height - 68);
-    // Masthead horizontal rules
     ctx.beginPath();
     ctx.moveTo(52, headerH - 18);
     ctx.lineTo(width - 52, headerH - 18);
     ctx.moveTo(52, headerH - 11);
     ctx.lineTo(width - 52, headerH - 11);
     ctx.stroke();
-    // Sub-headline bar
     ctx.fillStyle = '#1E1D1A';
     ctx.font = '700 18px Georgia, serif';
     ctx.textAlign = 'left';
@@ -344,12 +345,11 @@ function drawTemplateBackgroundAndOrnaments(
     ctx.textAlign = 'right';
     ctx.fillText('TEMUKUY PRESS · NUSANTARA', width - 56, headerH - 28);
   } else if (tpl.ornamentStyle === 'confetti') {
-    // Festive colorful confetti shapes along edges
     const colors = ['#FF6B6B', '#4ECDC4', '#FFE66D', '#A78BFA', '#FB7185', '#34D399'];
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 48; i++) {
       const seed = (i * 197 + 31) % 997;
       const cx = (seed / 997) * width;
-      const cy = i % 2 === 0 ? ((seed * 7) % headerH) : height - footerH + ((seed * 11) % footerH);
+      const cy = i % 2 === 0 ? (seed * 7) % headerH : height - footerH + ((seed * 11) % footerH);
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((seed % 180) * (Math.PI / 180));
@@ -363,39 +363,62 @@ function drawTemplateBackgroundAndOrnaments(
       }
       ctx.restore();
     }
-    ctx.strokeStyle = '#FF6B6B';
+    ctx.strokeStyle = tpl.borderColor;
     ctx.setLineDash([16, 10]);
     ctx.lineWidth = 5;
     roundRectPath(ctx, 20, 20, width - 40, height - 40, 28);
     ctx.stroke();
     ctx.setLineDash([]);
   } else if (tpl.ornamentStyle === 'christmas') {
-    // Festive red-and-gold double frame + snowflakes
-    ctx.strokeStyle = '#C81E2B';
-    ctx.lineWidth = 10;
-    roundRectPath(ctx, 18, 18, width - 36, height - 36, 24);
-    ctx.stroke();
     ctx.strokeStyle = '#F4C66A';
-    ctx.lineWidth = 3;
-    roundRectPath(ctx, 32, 32, width - 64, height - 64, 18);
+    ctx.lineWidth = 6;
+    roundRectPath(ctx, 20, 20, width - 40, height - 40, 24);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
     ctx.font = '400 28px serif';
+    ctx.textAlign = 'center';
     const flakes = [
-      [82, 74],
-      [width - 82, 74],
-      [136, 112],
-      [width - 136, 112],
-      [88, height - 74],
-      [width - 88, height - 74],
+      [78, 72],
+      [width - 78, 72],
+      [136, 114],
+      [width - 136, 114],
+      [82, height - 74],
+      [width - 82, height - 74],
     ];
     for (const [fx, fy] of flakes) ctx.fillText('❄', fx, fy);
+  } else if (tpl.ornamentStyle === 'meme') {
+    // Comic panel bold ink outline + playful corner speech burst
+    ctx.strokeStyle = '#18181B';
+    ctx.lineWidth = 8;
+    roundRectPath(ctx, 18, 18, width - 36, height - 36, 18);
+    ctx.stroke();
+    ctx.fillStyle = '#EF4444';
+    roundRectPath(ctx, width - 196, 28, 158, 36, 18);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MEME EDITION', width - 117, 46);
+  } else if (tpl.ornamentStyle === 'namsan') {
+    // Romantic pastel sakura & twilight sparkles around border
+    ctx.strokeStyle = tpl.borderColor;
+    ctx.lineWidth = 4;
+    roundRectPath(ctx, 22, 22, width - 44, height - 44, 28);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(147, 51, 234, 0.42)';
+    ctx.font = '700 28px serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🔒', 78, 82);
+    ctx.fillText('🌸', width - 78, 82);
+    ctx.fillText('✨', 78, height - 66);
+    ctx.fillText('💜', width - 78, height - 66);
   } else if (tpl.ornamentStyle === 'romance') {
     ctx.strokeStyle = tpl.borderColor;
     ctx.lineWidth = 4;
     roundRectPath(ctx, 24, 24, width - 48, height - 48, 30);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(232, 106, 146, 0.45)';
+    ctx.fillStyle = 'rgba(232, 106, 146, 0.48)';
     ctx.font = '400 32px serif';
     ctx.textAlign = 'center';
     ctx.fillText('♥', 78, 86);
@@ -403,37 +426,29 @@ function drawTemplateBackgroundAndOrnaments(
     ctx.fillText('♥', 78, height - 68);
     ctx.fillText('♥', width - 78, height - 68);
   } else if (tpl.ornamentStyle === 'retro') {
-    // Viewfinder corner brackets + REC dot
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 4;
     const b = 46;
     const m = 28;
-    // Top-left
     ctx.beginPath();
     ctx.moveTo(m, m + b);
     ctx.lineTo(m, m);
     ctx.lineTo(m + b, m);
-    // Top-right
     ctx.moveTo(width - m - b, m);
     ctx.lineTo(width - m, m);
     ctx.lineTo(width - m, m + b);
-    // Bottom-left
     ctx.moveTo(m, height - m - b);
     ctx.lineTo(m, height - m);
     ctx.lineTo(m + b, height - m);
-    // Bottom-right
     ctx.moveTo(width - m - b, height - m);
     ctx.lineTo(width - m, height - m);
     ctx.lineTo(width - m, height - m - b);
     ctx.stroke();
-
-    // Red REC dot
     ctx.fillStyle = '#EF4444';
     ctx.beginPath();
     ctx.arc(82, 72, 11, 0, Math.PI * 2);
     ctx.fill();
   } else if (tpl.ornamentStyle === 'hearts' || tpl.ornamentStyle === 'pastel') {
-    // Soft decorative sparkle stars & dots
     ctx.strokeStyle = tpl.borderColor;
     ctx.lineWidth = 4;
     roundRectPath(ctx, 22, 22, width - 44, height - 44, 32);
@@ -465,7 +480,6 @@ function drawPhotoInSlot(
 ) {
   ctx.save();
 
-  // Optional Polaroid / photo border matte behind image
   ctx.fillStyle = tpl.frameColor;
   roundRectPath(ctx, slot.x - 6, slot.y - 6, slot.w + 12, slot.h + 12, tpl.photoRadius + 4);
   ctx.fill();
@@ -495,7 +509,6 @@ function drawPhotoInSlot(
 
   ctx.restore();
 
-  // Subtle preset color tint overlay (ensures warm/cool/vintage look pops even on browsers with partial ctx.filter)
   const tint = getPresetOverlayTint(adjustments.filter);
   if (tint) {
     ctx.save();
@@ -506,7 +519,6 @@ function drawPhotoInSlot(
     ctx.restore();
   }
 
-  // Retro camera timestamp on bottom-right of each frame
   if (tpl.ornamentStyle === 'retro') {
     const d = new Date();
     const stamp = `'${String(d.getFullYear()).slice(-2)} ${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getDate()).padStart(2, '0')}`;
@@ -519,6 +531,93 @@ function drawPhotoInSlot(
     ctx.fillText(stamp, slot.x + slot.w - 16, slot.y + slot.h - 16);
     ctx.restore();
   }
+}
+
+async function drawDieCutSticker(
+  ctx: CanvasRenderingContext2D,
+  st: StickerOverlayItem,
+  metrics: StripMetrics
+) {
+  const sx = st.x * metrics.width;
+  const sy = st.y * metrics.height;
+  const baseSize = 112 * st.scale;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate((st.rotation * Math.PI) / 180);
+
+  // Graphic Badge Pill Sticker (e.g., XOXO, HBD!, BESTIE 4EVER)
+  if (st.badgeText) {
+    const fontSize = Math.round(30 * st.scale);
+    ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const tw = ctx.measureText(st.badgeText).width;
+    const pw = tw + 36 * st.scale;
+    const ph = 52 * st.scale;
+    // White vinyl die-cut rim
+    ctx.shadowColor = 'rgba(24,24,27,0.28)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = '#FFFFFF';
+    roundRectPath(ctx, -pw / 2 - 6, -ph / 2 - 6, pw + 12, ph + 12, (ph + 12) / 2);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = st.badgeBg || '#F472B6';
+    roundRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
+    ctx.fill();
+    ctx.fillStyle = st.badgeFg || '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(st.badgeText, 0, 1);
+    ctx.restore();
+    return;
+  }
+
+  // Glossy Illustrated 3D PNG Sticker with crisp white die-cut outline!
+  if (st.imageUrl) {
+    try {
+      const img = await loadImageCached(st.imageUrl);
+      const half = baseSize / 2;
+      // Draw subtle white die-cut sticker halo behind PNG using 8-way offset shadow
+      const rim = Math.max(4, Math.round(5 * st.scale));
+      ctx.save();
+      ctx.shadowColor = '#FFFFFF';
+      ctx.shadowBlur = 0;
+      const dirs = [
+        [rim, 0],
+        [-rim, 0],
+        [0, rim],
+        [0, -rim],
+        [rim * 0.72, rim * 0.72],
+        [-rim * 0.72, rim * 0.72],
+        [rim * 0.72, -rim * 0.72],
+        [-rim * 0.72, -rim * 0.72],
+      ];
+      for (const [ox, oy] of dirs) {
+        ctx.shadowOffsetX = ox;
+        ctx.shadowOffsetY = oy;
+        ctx.drawImage(img, -half, -half, baseSize, baseSize);
+      }
+      ctx.restore();
+
+      // Soft physical drop shadow + crisp foreground sticker
+      ctx.shadowColor = 'rgba(24,24,27,0.28)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 5;
+      ctx.drawImage(img, -half, -half, baseSize, baseSize);
+      ctx.restore();
+      return;
+    } catch {
+      // Fall back to emoji rendering below
+    }
+  }
+
+  ctx.font = `${Math.round(82 * st.scale)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(24,24,27,0.25)';
+  ctx.shadowBlur = 8;
+  ctx.fillText(st.emoji, 0, 0);
+  ctx.restore();
 }
 
 export async function renderStripToCanvas(
@@ -545,12 +644,12 @@ export async function renderStripToCanvas(
   ctx.fillStyle = tpl.textColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const headerSize = tpl.fontStyle === 'serif' ? 54 : tpl.fontStyle === 'display' ? 40 : 38;
+  const headerSize = tpl.fontStyle === 'serif' ? 54 : tpl.fontStyle === 'display' ? 38 : 38;
   ctx.font = fontForTemplate(tpl, 800, headerSize);
   ctx.fillText(tpl.headerText, metrics.width / 2, tpl.ornamentStyle === 'news' ? 68 : metrics.headerH / 2 + 4);
   ctx.restore();
 
-  // 3. Filter selected photos (fallback to all photos in order)
+  // 3. Photos in slots
   const chosen =
     editor.selectedPhotoIds.length > 0
       ? editor.selectedPhotoIds
@@ -561,7 +660,7 @@ export async function renderStripToCanvas(
   const loadedImages = await Promise.all(
     chosen.slice(0, metrics.slots.length).map(async (item) => {
       try {
-        return { item, img: await loadImage(item.dataUrl) };
+        return { item, img: await loadImageCached(item.dataUrl) };
       } catch {
         return null;
       }
@@ -573,7 +672,6 @@ export async function renderStripToCanvas(
     if (entry) {
       drawPhotoInSlot(ctx, entry.img, slot, entry.item, tpl, editor.adjustments);
     } else {
-      // Clean empty slot placeholder if fewer shots taken
       ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,0.08)';
       roundRectPath(ctx, slot.x, slot.y, slot.w, slot.h, tpl.photoRadius);
@@ -619,7 +717,6 @@ export async function renderStripToCanvas(
     ctx.fillText(metaParts.join('  ·  '), metrics.width / 2, footerTop + 102);
   }
 
-  // Original TemuKuy dual-circle emblem in footer when showLogo is on
   if (editor.showLogo) {
     const lx = metrics.width / 2 - 74;
     const ly = footerTop + 142;
@@ -658,18 +755,9 @@ export async function renderStripToCanvas(
     ctx.restore();
   }
 
-  // 6. Sticker & Emoji Overlays
+  // 6. Die-Cut Illustrated 3D & Badge Stickers
   for (const st of editor.stickers) {
-    ctx.save();
-    const sx = st.x * metrics.width;
-    const sy = st.y * metrics.height;
-    ctx.translate(sx, sy);
-    ctx.rotate((st.rotation * Math.PI) / 180);
-    ctx.font = `${Math.round(78 * st.scale)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(st.emoji, 0, 0);
-    ctx.restore();
+    await drawDieCutSticker(ctx, st, metrics);
   }
 
   // 7. Custom Text Overlays
@@ -699,7 +787,6 @@ export async function exportStripBlob(
   format: 'png' | 'jpg'
 ): Promise<{ blob: Blob; filename: string; dataUrl: string }> {
   const offscreen = document.createElement('canvas');
-  // Render at HD 1.5x scale (up to ~1380–2160px wide!) for razor-sharp prints & social sharing
   await renderStripToCanvas(offscreen, photos, editor, 1.5);
   const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
   const quality = format === 'jpg' ? 0.94 : undefined;
@@ -716,6 +803,165 @@ export async function exportStripBlob(
   const stamp = new Date().toISOString().slice(0, 10);
   const filename = `temukuy-photobooth-${editor.templateId}-${stamp}.${format}`;
   return { blob, filename, dataUrl };
+}
+
+/** Exports a 1080×1920 9:16 Phone Wallpaper featuring the photo strip centered on a matching aesthetic pattern! */
+export async function exportWallpaperBlob(
+  photos: CapturedPhotoItem[],
+  editor: PhotoboothEditorState
+): Promise<{ blob: Blob; filename: string }> {
+  const stripCanvas = document.createElement('canvas');
+  await renderStripToCanvas(stripCanvas, photos, editor, 1.2);
+
+  const wp = document.createElement('canvas');
+  wp.width = 1080;
+  wp.height = 1920;
+  const ctx = wp.getContext('2d')!;
+  const tpl = getPhotoboothTemplate(editor.templateId);
+
+  const grad = ctx.createLinearGradient(0, 0, 1080, 1920);
+  grad.addColorStop(0, editor.customBgColor || tpl.bgColor);
+  grad.addColorStop(1, tpl.bgSecondary);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1080, 1920);
+
+  // Subtle aesthetic polka-dot pattern
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  for (let y = 30; y < 1920; y += 64) {
+    for (let x = 30; x < 1080; x += 64) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Center photo strip with subtle playful tilt & shadow
+  const maxW = 780;
+  const maxH = 1480;
+  const scale = Math.min(maxW / stripCanvas.width, maxH / stripCanvas.height);
+  const dw = stripCanvas.width * scale;
+  const dh = stripCanvas.height * scale;
+
+  ctx.save();
+  ctx.translate(540, 980);
+  ctx.rotate(-0.025);
+  ctx.shadowColor = 'rgba(20,20,24,0.38)';
+  ctx.shadowBlur = 44;
+  ctx.shadowOffsetY = 22;
+  ctx.drawImage(stripCanvas, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    wp.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat wallpaper.'))), 'image/png');
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  return { blob, filename: `temukuy-wallpaper-${editor.templateId}-${stamp}.png` };
+}
+
+/** Generates a real animated Booth Video Reel (.webm) cycling poses & revealing the final strip! */
+export async function exportBoothVideoBlob(
+  photos: CapturedPhotoItem[],
+  editor: PhotoboothEditorState
+): Promise<{ blob: Blob; filename: string }> {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('Browser ini belum mendukung perekaman video Canvas.');
+  }
+
+  const stripCanvas = document.createElement('canvas');
+  await renderStripToCanvas(stripCanvas, photos, editor, 1);
+
+  const videoCanvas = document.createElement('canvas');
+  videoCanvas.width = 720;
+  videoCanvas.height = 1280;
+  const ctx = videoCanvas.getContext('2d')!;
+  const tpl = getPhotoboothTemplate(editor.templateId);
+
+  const loadedPoses = await Promise.all(
+    photos.slice(0, 6).map(async (p) => {
+      try {
+        return await loadImageCached(p.dataUrl);
+      } catch {
+        return null;
+      }
+    })
+  );
+  const validPoses = loadedPoses.filter((x): x is HTMLImageElement => Boolean(x));
+
+  const stream = videoCanvas.captureStream(24);
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+    ? 'video/webm;codecs=vp9'
+    : 'video/webm';
+  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_800_000 });
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data.size > 0) chunks.push(e.data);
+  };
+
+  const donePromise = new Promise<Blob>((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
+  });
+
+  recorder.start();
+
+  const drawBg = () => {
+    const g = ctx.createLinearGradient(0, 0, 720, 1280);
+    g.addColorStop(0, editor.customBgColor || tpl.bgColor);
+    g.addColorStop(1, tpl.bgSecondary);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 720, 1280);
+  };
+
+  const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+  // Scene 1: Flash through each pose with cute zoom-in
+  for (let idx = 0; idx < validPoses.length; idx++) {
+    const img = validPoses[idx];
+    for (let f = 0; f < 14; f++) {
+      const p = f / 13;
+      drawBg();
+      ctx.save();
+      const boxW = 600;
+      const boxH = 480;
+      const bx = 60;
+      const by = 340;
+      ctx.fillStyle = tpl.frameColor;
+      roundRectPath(ctx, bx - 14, by - 14, boxW + 28, boxH + 72, 24);
+      ctx.fill();
+      roundRectPath(ctx, bx, by, boxW, boxH, 16);
+      ctx.clip();
+      const sc = Math.max(boxW / img.width, boxH / img.height) * (1 + p * 0.06);
+      ctx.drawImage(img, bx + (boxW - img.width * sc) / 2, by + (boxH - img.height * sc) / 2, img.width * sc, img.height * sc);
+      ctx.restore();
+
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`POSE #${idx + 1} · TEMUKUY BOOTH`, 360, 270);
+      await sleep(42);
+    }
+  }
+
+  // Scene 2: Slide-down reveal of the finished decorated photo strip!
+  const scStrip = Math.min(540 / stripCanvas.width, 1080 / stripCanvas.height);
+  const sw = stripCanvas.width * scStrip;
+  const sh = stripCanvas.height * scStrip;
+  for (let f = 0; f < 36; f++) {
+    const t = Math.min(1, f / 20);
+    const ease = 1 - Math.pow(1 - t, 3);
+    drawBg();
+    const yPos = -sh + ease * ((1280 - sh) / 2 + sh);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.4)';
+    ctx.shadowBlur = 32;
+    ctx.drawImage(stripCanvas, (720 - sw) / 2, yPos, sw, sh);
+    ctx.restore();
+    await sleep(42);
+  }
+
+  recorder.stop();
+  const blob = await donePromise;
+  const stamp = new Date().toISOString().slice(0, 10);
+  return { blob, filename: `temukuy-booth-video-${editor.templateId}-${stamp}.webm` };
 }
 
 export function triggerFileDownload(blob: Blob, filename: string) {

@@ -1,43 +1,36 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
+  ArrowLeft,
+  ArrowRight,
   Crop,
-  Download,
   Frame,
+  Maximize2,
   Paintbrush,
-  Printer,
   Redo2,
   RotateCw,
-  Share2,
   Sliders,
-  Smile,
   Sparkles,
-  Trash2,
   Type,
   Undo2,
   Users,
-  ArrowLeft,
+  X,
 } from 'lucide-react';
 import {
+  DIE_CUT_STICKERS,
   FILTER_PRESETS,
-  PHOTOBOOTH_STICKERS,
   PHOTOBOOTH_TEMPLATES,
   STRIP_LAYOUTS,
   type CapturedPhotoItem,
+  type DieCutStickerSpec,
   type DoodleStroke,
   type PhotoboothEditorState,
   type PhotoboothTemplateId,
+  type StickerCategory,
   type StripLayoutId,
 } from '../../shared/photoboothTypes';
-import {
-  exportStripBlob,
-  renderStripToCanvas,
-  triggerFileDownload,
-  type StripMetrics,
-} from './stripRenderer';
-import { photoboothAudio } from './shutterAudio';
+import { renderStripToCanvas, type StripMetrics } from './stripRenderer';
 
-type EditorTab = 'template' | 'adjust' | 'crop' | 'stickers' | 'text' | 'doodle';
+type EditorTab = 'stickers' | 'doodle' | 'text' | 'adjust' | 'crop' | 'template';
 
 interface PhotoEditorProps {
   photos: CapturedPhotoItem[];
@@ -47,10 +40,20 @@ interface PhotoEditorProps {
   isCollaborative?: boolean;
   collaboratorNote?: string;
   onBackToCamera: () => void;
+  onFinishToDone: () => void;
 }
 
 const DOODLE_COLORS = ['#FFFDF9', '#18181B', '#C96B45', '#F4C66A', '#EC4899', '#38BDF8', '#22C55E', '#A855F7'];
-const BG_SWATCHES = [null, '#1E1D1B', '#FFFDF9', '#FDE4EC', '#DCE8F5', '#EFE8D8', '#FFF2CC', '#1B4332', '#F7E7FF'];
+const BG_SWATCHES = [null, '#1E1D1B', '#FFFDF9', '#FDE4EC', '#DCE8F5', '#EFE8D8', '#FFF2CC', '#7F1D1D', '#F7E7FF'];
+
+const STICKER_CATEGORIES: { id: 'all' | StickerCategory; label: string }[] = [
+  { id: 'all', label: 'Semua' },
+  { id: 'cute', label: 'Cute' },
+  { id: 'party', label: 'Party' },
+  { id: 'cozy', label: 'Cozy' },
+  { id: 'animals', label: 'Lucu' },
+  { id: 'badges', label: 'Badge' },
+];
 
 export function PhotoEditor({
   photos,
@@ -60,42 +63,38 @@ export function PhotoEditor({
   isCollaborative = false,
   collaboratorNote,
   onBackToCamera,
+  onFinishToDone,
 }: PhotoEditorProps) {
-  const [activeTab, setActiveTab] = useState<EditorTab>('template');
-  const [printingAnim, setPrintingAnim] = useState(true);
-  const [exporting, setExporting] = useState<'png' | 'jpg' | 'share' | null>(null);
-  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<EditorTab>('stickers');
+  const [stickerCat, setStickerCat] = useState<'all' | StickerCategory>('all');
 
   // Undo / Redo immutable history stacks
   const [undoStack, setUndoStack] = useState<PhotoboothEditorState[]>([]);
   const [redoStack, setRedoStack] = useState<PhotoboothEditorState[]>([]);
 
-  // Per-photo crop target
   const [cropPhotoIdx, setCropPhotoIdx] = useState(0);
-
-  // Selected overlay item for dragging / deleting
   const [selectedOverlay, setSelectedOverlay] = useState<{ kind: 'sticker' | 'text'; id: string } | null>(null);
   const [newTextInput, setNewTextInput] = useState('');
   const [newTextColor, setNewTextColor] = useState('#FFFDF9');
   const [newTextSize, setNewTextSize] = useState(32);
 
-  // Doodle drawing controls
   const [doodleColor, setDoodleColor] = useState('#EC4899');
   const [doodleWidth, setDoodleWidth] = useState(10);
+
   const drawingStrokeRef = useRef<DoodleStroke | null>(null);
   const draggingOverlayRef = useRef<{ kind: 'sticker' | 'text'; id: string } | null>(null);
+  const resizingOverlayRef = useRef<{
+    kind: 'sticker' | 'text';
+    id: string;
+    startDist: number;
+    startScale: number;
+    cx: number;
+    cy: number;
+  } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const metricsRef = useRef<StripMetrics | null>(null);
 
-  // Photobooth Printing Machine Entrance Animation (~1.7s)
-  useEffect(() => {
-    photoboothAudio.playPrintComplete();
-    const t = window.setTimeout(() => setPrintingAnim(false), 1650);
-    return () => window.clearTimeout(t);
-  }, []);
-
-  // Commit state change with Undo/Redo snapshot
   const commitEditor = useCallback(
     (updater: (prev: PhotoboothEditorState) => PhotoboothEditorState) => {
       setUndoStack((u) => [...u.slice(-29), editorState]);
@@ -135,16 +134,18 @@ export function PhotoEditor({
     };
   }, [photos, editorState]);
 
-  const getNormalizedCanvasPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+  const getNormalizedCanvasPos = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0.5, y: 0.5 };
+    const rect = canvas.getBoundingClientRect();
     return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
     };
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const pt = getNormalizedCanvasPos(e);
+    const pt = getNormalizedCanvasPos(e.clientX, e.clientY);
 
     if (activeTab === 'doodle') {
       e.preventDefault();
@@ -162,10 +163,10 @@ export function PhotoEditor({
       return;
     }
 
-    // Hit-test existing text or sticker overlays to drag them
+    // Hit-test existing text or sticker overlays
     for (let i = editorState.texts.length - 1; i >= 0; i--) {
       const t = editorState.texts[i];
-      if (Math.hypot(t.x - pt.x, t.y - pt.y) < 0.1) {
+      if (Math.hypot(t.x - pt.x, t.y - pt.y) < 0.11) {
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         setSelectedOverlay({ kind: 'text', id: t.id });
@@ -175,7 +176,7 @@ export function PhotoEditor({
     }
     for (let i = editorState.stickers.length - 1; i >= 0; i--) {
       const s = editorState.stickers[i];
-      if (Math.hypot(s.x - pt.x, s.y - pt.y) < 0.08) {
+      if (Math.hypot(s.x - pt.x, s.y - pt.y) < 0.09) {
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         setSelectedOverlay({ kind: 'sticker', id: s.id });
@@ -187,7 +188,7 @@ export function PhotoEditor({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const pt = getNormalizedCanvasPos(e);
+    const pt = getNormalizedCanvasPos(e.clientX, e.clientY);
 
     if (drawingStrokeRef.current) {
       e.preventDefault();
@@ -233,58 +234,66 @@ export function PhotoEditor({
     if (drawingStrokeRef.current || draggingOverlayRef.current) {
       drawingStrokeRef.current = null;
       draggingOverlayRef.current = null;
-      // Broadcast final gesture once cleanly in collaborative mode
       onEditorStateChange({ ...editorState }, true);
     }
   };
 
-  const handleDownload = async (format: 'png' | 'jpg') => {
-    setExporting(format);
-    setShareFeedback(null);
-    try {
-      const { blob, filename } = await exportStripBlob(photos, editorState, format);
-      triggerFileDownload(blob, filename);
-      setShareFeedback(`Berhasil mengunduh HD ${format.toUpperCase()}!`);
-    } catch {
-      setShareFeedback('Gagal mengunduh gambar. Coba lagi.');
-    } finally {
-      setExporting(null);
-    }
-  };
+  // Drag corner resize handle on bounding box (just like Screenshot 4!)
+  const startCornerResize = (e: React.PointerEvent, kind: 'sticker' | 'text', id: string) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const item =
+      kind === 'sticker'
+        ? editorState.stickers.find((s) => s.id === id)
+        : editorState.texts.find((t) => t.id === id);
+    if (!item) return;
 
-  const handleWebShare = async () => {
-    setExporting('share');
-    setShareFeedback(null);
-    try {
-      const { blob, filename } = await exportStripBlob(photos, editorState, 'png');
-      const file = new File([blob], filename, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: 'TemuKuy Photobooth Strip',
-          text: 'Lihat hasil foto strip dari TemuKuy Photobooth! https://temukuy.my.id/photobooth',
-          files: [file],
-        });
-        setShareFeedback('Foto strip berhasil dibagikan!');
+    const cx = rect.left + item.x * rect.width;
+    const cy = rect.top + item.y * rect.height;
+    const startDist = Math.max(18, Math.hypot(e.clientX - cx, e.clientY - cy));
+    const startScale = kind === 'sticker' ? (item as { scale: number }).scale : (item as { size: number }).size;
+
+    resizingOverlayRef.current = { kind, id, startDist, startScale, cx, cy };
+
+    const onMove = (ev: PointerEvent) => {
+      const r = resizingOverlayRef.current;
+      if (!r) return;
+      const dist = Math.max(12, Math.hypot(ev.clientX - r.cx, ev.clientY - r.cy));
+      const ratio = dist / r.startDist;
+      if (r.kind === 'sticker') {
+        const nextScale = Math.max(0.45, Math.min(2.4, Number((r.startScale * ratio).toFixed(2))));
+        onEditorStateChange(
+          {
+            ...editorState,
+            stickers: editorState.stickers.map((s) => (s.id === r.id ? { ...s, scale: nextScale } : s)),
+          },
+          false
+        );
       } else {
-        triggerFileDownload(blob, filename);
-        setShareFeedback('Browser belum mendukung Web Share file — otomatis mengunduh PNG HD!');
+        const nextSize = Math.max(16, Math.min(64, Math.round(r.startScale * ratio)));
+        onEditorStateChange(
+          {
+            ...editorState,
+            texts: editorState.texts.map((t) => (t.id === r.id ? { ...t, size: nextSize } : t)),
+          },
+          false
+        );
       }
-    } catch {
-      // User cancelled share sheet
-    } finally {
-      setExporting(null);
-    }
+    };
+    const onUp = () => {
+      resizingOverlayRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      onEditorStateChange({ ...editorState }, true);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
-  const activeCropPhoto = photos[Math.min(cropPhotoIdx, Math.max(0, photos.length - 1))];
-  const updateCropPhoto = (patch: Partial<CapturedPhotoItem['crop']>) => {
-    if (!activeCropPhoto) return;
-    onPhotosChange(
-      photos.map((p) => (p.id === activeCropPhoto.id ? { ...p, crop: { ...p.crop, ...patch } } : p))
-    );
-  };
-
-  const addSticker = (emoji: string) => {
+  const addDieCutSticker = (spec: DieCutStickerSpec) => {
     const id = `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     commitEditor((prev) => ({
       ...prev,
@@ -292,11 +301,15 @@ export function PhotoEditor({
         ...prev.stickers,
         {
           id,
-          emoji,
+          emoji: spec.emojiFallback,
+          imageUrl: spec.imageUrl,
+          badgeText: spec.badgeText,
+          badgeBg: spec.badgeBg,
+          badgeFg: spec.badgeFg,
           x: 0.25 + Math.random() * 0.5,
-          y: 0.2 + Math.random() * 0.55,
+          y: 0.18 + Math.random() * 0.58,
           scale: 1,
-          rotation: Math.round((Math.random() - 0.5) * 24),
+          rotation: Math.round((Math.random() - 0.5) * 18),
         },
       ],
     }));
@@ -334,35 +347,52 @@ export function PhotoEditor({
     setSelectedOverlay(null);
   };
 
+  const activeCropPhoto = photos[Math.min(cropPhotoIdx, Math.max(0, photos.length - 1))];
+  const updateCropPhoto = (patch: Partial<CapturedPhotoItem['crop']>) => {
+    if (!activeCropPhoto) return;
+    onPhotosChange(
+      photos.map((p) => (p.id === activeCropPhoto.id ? { ...p, crop: { ...p.crop, ...patch } } : p))
+    );
+  };
+
+  const selectedObj =
+    selectedOverlay?.kind === 'sticker'
+      ? editorState.stickers.find((s) => s.id === selectedOverlay.id)
+      : selectedOverlay?.kind === 'text'
+        ? editorState.texts.find((t) => t.id === selectedOverlay.id)
+        : null;
+
+  const filteredStickers =
+    stickerCat === 'all' ? DIE_CUT_STICKERS : DIE_CUT_STICKERS.filter((s) => s.category === stickerCat);
+
   const TABS: { id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'template', label: 'Template', icon: Frame },
+    { id: 'stickers', label: 'Stickers', icon: Sparkles },
+    { id: 'doodle', label: 'Draw', icon: Paintbrush },
+    { id: 'text', label: 'Text', icon: Type },
     { id: 'adjust', label: 'Filter', icon: Sliders },
     { id: 'crop', label: 'Crop', icon: Crop },
-    { id: 'stickers', label: 'Stiker', icon: Smile },
-    { id: 'text', label: 'Teks', icon: Type },
-    { id: 'doodle', label: 'Doodle', icon: Paintbrush },
+    { id: 'template', label: 'Frame', icon: Frame },
   ];
 
   return (
     <div className="space-y-4">
-      {/* Top Toolbar: Back, Collaborative Badge, Undo/Redo, HD Export */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 px-4 py-3 shadow-xs">
+      {/* Header Title + Undo/Redo + Collaborative Badge (Screenshot 4 Vibe!) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onBackToCamera}
-            className="rounded-full bg-[#FFF7E8] hover:bg-[#F5E9D6] border border-[#24231F]/12 px-3 py-1.5 text-xs font-bold text-[#24231F] inline-flex items-center gap-1"
+            className="rounded-full bg-[#FFFDF9] hover:bg-[#F5E9D6] border border-[#24231F]/12 px-3.5 py-1.5 text-xs font-bold text-[#24231F] inline-flex items-center gap-1"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Foto Ulang
+            <ArrowLeft className="h-3.5 w-3.5" /> Kembali
           </button>
-
-          <div className="inline-flex items-center gap-1 rounded-full bg-[#FFF7E8] border border-[#24231F]/10 p-0.5">
+          <div className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 p-0.5">
             <button
               type="button"
               disabled={undoStack.length === 0}
               onClick={handleUndo}
               title="Undo"
-              className="rounded-full p-1.5 hover:bg-white disabled:opacity-35"
+              className="rounded-full p-1.5 hover:bg-[#FFF7E8] disabled:opacity-35"
             >
               <Undo2 className="h-3.5 w-3.5" />
             </button>
@@ -371,12 +401,11 @@ export function PhotoEditor({
               disabled={redoStack.length === 0}
               onClick={handleRedo}
               title="Redo"
-              className="rounded-full p-1.5 hover:bg-white disabled:opacity-35"
+              className="rounded-full p-1.5 hover:bg-[#FFF7E8] disabled:opacity-35"
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
           </div>
-
           {isCollaborative && (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#E9F2EC] px-2.5 py-1 text-[10.5px] font-bold text-[#264A3D]">
               <Users className="h-3 w-3" />
@@ -385,109 +414,89 @@ export function PhotoEditor({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setPrintingAnim(true);
-              photoboothAudio.playPrintComplete();
-              window.setTimeout(() => setPrintingAnim(false), 1600);
-            }}
-            className="rounded-full bg-[#FFF7E8] hover:bg-[#F5E9D6] border border-[#24231F]/12 px-3 py-1.5 text-[11px] font-bold text-[#6A6357] inline-flex items-center gap-1"
-            title="Putar ulang animasi cetak mesin photobooth"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Cetak Ulang</span>
-          </button>
-          <button
-            type="button"
-            disabled={exporting !== null}
-            onClick={() => handleDownload('png')}
-            className="temu-btn-primary rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {exporting === 'png' ? 'Menyiapkan…' : 'PNG HD'}
-          </button>
-          <button
-            type="button"
-            disabled={exporting !== null}
-            onClick={() => handleDownload('jpg')}
-            className="temu-btn-forest rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {exporting === 'jpg' ? 'Menyiapkan…' : 'JPG HD'}
-          </button>
-          <button
-            type="button"
-            disabled={exporting !== null}
-            onClick={handleWebShare}
-            className="temu-btn-secondary rounded-full px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Share2 className="h-3.5 w-3.5" />
-            Bagikan
-          </button>
+        <div className="text-center hidden md:block">
+          <h2 className="text-xl font-extrabold text-[#24231F]">Decorate Strip Kamu</h2>
+          <p className="text-xs text-[#6A6357]">Tempel stiker lucu, coretan doodle, filter, atau langsung cetak!</p>
         </div>
+
+        <button
+          type="button"
+          onClick={onFinishToDone}
+          className="rounded-full bg-gradient-to-r from-[#C96B45] to-[#D94B7A] hover:brightness-105 text-white px-6 py-2.5 text-xs sm:text-sm font-black shadow-[0_8px_20px_-6px_rgba(217,75,122,0.55)] inline-flex items-center gap-1.5"
+        >
+          Selesai &amp; Cetak
+          <ArrowRight className="h-4 w-4" />
+        </button>
       </div>
 
-      {shareFeedback && (
-        <div className="rounded-2xl bg-[#E9F2EC] border border-[#264A3D]/20 px-4 py-2 text-xs font-bold text-[#264A3D] text-center">
-          ✨ {shareFeedback}
-        </div>
-      )}
-
-      {/* Editor Two-Column Workspace: Left = Photobooth Machine & Live Canvas | Right = Controls */}
+      {/* Main Decorate Split Layout: Left = Interactive Canvas + Selection Handles | Right = Sticker/Tool Deck */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Live High-Res Strip Canvas + Photobooth Printer Slot Animation */}
-        <div className="lg:col-span-6 flex flex-col items-center">
-          {/* Authentic Vintage Booth Paper Dispenser Slot */}
-          <div className="w-full max-w-[420px] rounded-t-3xl bg-gradient-to-b from-[#264A3D] to-[#1A342A] border-2 border-[#D9B272]/60 px-5 py-3 shadow-lg">
-            <div className="flex items-center justify-between text-[11px] font-extrabold text-[#F4C66A]">
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5" /> TEMUKUY PRINT BOOTH
-              </span>
-              <span className="inline-flex items-center gap-1 text-[#FFF7E8]/80">
-                <span className={`h-2 w-2 rounded-full ${printingAnim ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`} />
-                {printingAnim ? 'Mencetak…' : 'Siap Unduh'}
-              </span>
-            </div>
-            <div className="mt-2 h-2.5 w-full rounded-full bg-[#0C1813] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]" />
-          </div>
+        {/* Live Strip Canvas with Real Bounding Box + Pink X & Blue Resize Handle (Screenshot 4!) */}
+        <div className="lg:col-span-5 flex flex-col items-center">
+          <div className="relative inline-block">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              className={`max-h-[68vh] w-auto max-w-full rounded-2xl shadow-[0_20px_44px_-14px_rgba(36,35,31,0.42)] touch-none ${
+                activeTab === 'doodle' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+              }`}
+            />
 
-          {/* Sliding Printed Strip Container */}
-          <div className="w-full max-w-[420px] overflow-hidden rounded-b-3xl bg-[#F5E9D6]/70 border-x-2 border-b-2 border-[#24231F]/10 p-4 flex flex-col items-center">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={printingAnim ? 'printing' : 'ready'}
-                initial={printingAnim ? { y: -260, opacity: 0.4 } : false}
-                animate={{ y: 0, opacity: 1 }}
-                transition={{ duration: 1.35, ease: [0.22, 1, 0.36, 1] }}
-                className="relative w-full flex justify-center"
+            {/* Interactive Dashed Bounding Box with Delete (X) & Resize Handle */}
+            {selectedOverlay && selectedObj && activeTab !== 'doodle' && (
+              <div
+                style={{
+                  left: `${selectedObj.x * 100}%`,
+                  top: `${selectedObj.y * 100}%`,
+                  width:
+                    selectedOverlay.kind === 'sticker'
+                      ? `${Math.max(46, Math.round(68 * (selectedObj as { scale: number }).scale))}px`
+                      : '130px',
+                  height:
+                    selectedOverlay.kind === 'sticker'
+                      ? `${Math.max(46, Math.round(68 * (selectedObj as { scale: number }).scale))}px`
+                      : '44px',
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className="pointer-events-none absolute border-2 border-dashed border-[#24231F] rounded-xl bg-white/10"
               >
-                <canvas
-                  ref={canvasRef}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handleCanvasPointerUp}
-                  onPointerCancel={handleCanvasPointerUp}
-                  className={`max-h-[68vh] w-auto max-w-full rounded-xl shadow-[0_18px_40px_-14px_rgba(36,35,31,0.45)] touch-none ${
-                    activeTab === 'doodle' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
-                  }`}
-                />
-              </motion.div>
-            </AnimatePresence>
-
-            <p className="mt-3 text-[11px] font-semibold text-[#6A6357] text-center">
-              {activeTab === 'doodle'
-                ? 'Coret langsung di atas photo strip dengan jari atau mouse!'
-                : 'Geser stiker atau teks langsung di atas preview untuk mengatur posisi.'}
-            </p>
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    deleteSelectedOverlay();
+                  }}
+                  title="Hapus item"
+                  className="pointer-events-auto absolute -top-3 -left-3 h-6 w-6 rounded-full bg-[#EC4899] text-white border-2 border-white shadow-md flex items-center justify-center hover:scale-110 transition"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => startCornerResize(e, selectedOverlay.kind, selectedOverlay.id)}
+                  title="Tarik untuk ubah ukuran"
+                  className="pointer-events-auto absolute -bottom-3 -right-3 h-6 w-6 rounded-full bg-[#3B82F6] text-white border-2 border-white shadow-md flex items-center justify-center cursor-nwse-resize hover:scale-110 transition touch-none"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              </div>
+            )}
           </div>
+
+          <p className="mt-2.5 text-[11px] font-semibold text-[#6A6357] text-center">
+            {activeTab === 'doodle'
+              ? 'Coret langsung di atas strip foto!'
+              : 'Tap stiker/teks di strip untuk geser, ubah ukuran (biru), atau hapus (pink ×).'}
+          </p>
         </div>
 
-        {/* Right Controls Panel */}
-        <div className="lg:col-span-6 rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 sm:p-5 space-y-4 shadow-sm">
-          {/* Control Tabs */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-2xl bg-[#FFF7E8] p-1 border border-[#24231F]/8">
+        {/* Right Tool Deck */}
+        <div className="lg:col-span-7 rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 sm:p-5 space-y-4 shadow-sm">
+          {/* Playful Segmented Pill Tabs */}
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-2xl bg-[#F5E9D6]/75 p-1">
             {TABS.map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -496,396 +505,117 @@ export function PhotoEditor({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10.5px] font-extrabold transition ${
-                    active ? 'bg-[#264A3D] text-[#FFFDF9] shadow-sm' : 'text-[#6A6357] hover:text-[#24231F]'
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 px-2 text-xs font-extrabold transition ${
+                    active
+                      ? 'bg-gradient-to-r from-[#C96B45] to-[#D94B7A] text-white shadow-sm'
+                      : 'text-[#6A6357] hover:text-[#24231F]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.label}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* TAB 1: TEMPLATE, LAYOUT, CAPTION & BACKGROUND */}
-          {activeTab === 'template' && (
-            <div className="space-y-4">
-              <div>
-                <div className="text-xs font-extrabold text-[#24231F] mb-2">Pilih Template (10 Gaya Original)</div>
-                <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-                  {PHOTOBOOTH_TEMPLATES.map((tpl) => {
-                    const active = editorState.templateId === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() =>
-                          commitEditor((prev) => ({
-                            ...prev,
-                            templateId: tpl.id as PhotoboothTemplateId,
-                            customBgColor: null,
-                            caption: tpl.footerText,
-                          }))
-                        }
-                        className={`flex items-center gap-2.5 rounded-2xl border p-2 text-left transition ${
-                          active
-                            ? 'border-[#C96B45] bg-[#FFF7E8] shadow-xs'
-                            : 'border-[#24231F]/10 bg-white hover:bg-[#FFF7E8]/60'
-                        }`}
-                      >
-                        <span
-                          style={{ background: tpl.bgColor, borderColor: tpl.borderColor }}
-                          className="h-8 w-8 rounded-xl border-2 shrink-0 flex items-center justify-center text-[10px] font-black"
-                        >
-                          <span style={{ color: tpl.accentColor }}>✦</span>
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[11.5px] font-extrabold text-[#24231F] truncate">{tpl.name}</div>
-                          <div className="text-[9.5px] font-semibold text-[#6A6357]">{tpl.badge}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-xs font-extrabold text-[#24231F] mb-2">Format Photo Strip</div>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-                  {STRIP_LAYOUTS.map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() => commitEditor((prev) => ({ ...prev, layoutId: l.id as StripLayoutId }))}
-                      className={`rounded-xl border py-2 px-1.5 text-[11px] font-extrabold transition ${
-                        editorState.layoutId === l.id
-                          ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]'
-                          : 'bg-white text-[#24231F] border-[#24231F]/12'
-                      }`}
-                    >
-                      {l.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-extrabold text-[#24231F] mb-1">Custom Caption</label>
-                  <input
-                    type="text"
-                    value={editorState.caption}
-                    maxLength={60}
-                    onChange={(e) => onEditorStateChange({ ...editorState, caption: e.target.value }, true)}
-                    placeholder="Tulis kenanganmu di sini…"
-                    className="w-full rounded-xl bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-2 text-xs font-semibold focus:outline-none focus:border-[#C96B45]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-extrabold text-[#24231F] mb-1">
-                    Ketebalan Frame ({Math.round(editorState.framePadding * 100)}%)
-                  </label>
-                  <input
-                    type="range"
-                    min={70}
-                    max={140}
-                    value={Math.round(editorState.framePadding * 100)}
-                    onChange={(e) =>
-                      onEditorStateChange({ ...editorState, framePadding: Number(e.target.value) / 100 }, true)
-                    }
-                    className="w-full accent-[#C96B45]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[11px] font-extrabold text-[#24231F] mb-1.5">Warna Background Custom</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {BG_SWATCHES.map((hex, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => commitEditor((prev) => ({ ...prev, customBgColor: hex }))}
-                      style={{ backgroundColor: hex ?? '#FFF7E8' }}
-                      className={`h-7 w-7 rounded-full border-2 transition ${
-                        editorState.customBgColor === hex ? 'border-[#C96B45] scale-110' : 'border-[#24231F]/20'
-                      }`}
-                      title={hex ? hex : 'Default Template'}
-                    >
-                      {hex === null && <span className="text-[9px] font-black text-[#6A6357]">Auto</span>}
-                    </button>
-                  ))}
-                  <label className="inline-flex items-center gap-1 rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1 text-[10.5px] font-bold cursor-pointer">
-                    <span>Pilih Warna</span>
-                    <input
-                      type="color"
-                      value={editorState.customBgColor ?? '#FFF7E8'}
-                      onChange={(e) => onEditorStateChange({ ...editorState, customBgColor: e.target.value }, true)}
-                      className="h-4 w-4 border-0 bg-transparent cursor-pointer"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-bold text-[#24231F]">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editorState.showDate}
-                    onChange={(e) => commitEditor((prev) => ({ ...prev, showDate: e.target.checked }))}
-                    className="accent-[#264A3D]"
-                  />
-                  Tampilkan Tanggal
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editorState.showLogo}
-                    onChange={(e) => commitEditor((prev) => ({ ...prev, showLogo: e.target.checked }))}
-                    className="accent-[#264A3D]"
-                  />
-                  Logo TemuKuy
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: FILTERS & ADJUSTMENTS */}
-          {activeTab === 'adjust' && (
-            <div className="space-y-4">
-              <div>
-                <div className="text-xs font-extrabold text-[#24231F] mb-2">Filter Preset</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {FILTER_PRESETS.map((fp) => (
-                    <button
-                      key={fp.id}
-                      type="button"
-                      onClick={() =>
-                        commitEditor((prev) => ({
-                          ...prev,
-                          adjustments: { ...prev.adjustments, filter: fp.id },
-                        }))
-                      }
-                      className={`rounded-xl border py-2 text-xs font-extrabold transition ${
-                        editorState.adjustments.filter === fp.id
-                          ? 'bg-[#C96B45] text-white border-[#C96B45]'
-                          : 'bg-white text-[#24231F] border-[#24231F]/12'
-                      }`}
-                    >
-                      {fp.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {[
-                  { key: 'brightness' as const, label: 'Brightness', min: 50, max: 160, unit: '%' },
-                  { key: 'contrast' as const, label: 'Contrast', min: 50, max: 160, unit: '%' },
-                  { key: 'saturation' as const, label: 'Saturation', min: 0, max: 180, unit: '%' },
-                  { key: 'blur' as const, label: 'Soft Blur', min: 0, max: 8, unit: 'px' },
-                ].map((sl) => (
-                  <div key={sl.key}>
-                    <div className="flex justify-between text-[11px] font-bold text-[#24231F] mb-1">
-                      <span>{sl.label}</span>
-                      <span className="text-[#C96B45]">
-                        {editorState.adjustments[sl.key]}
-                        {sl.unit}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={sl.min}
-                      max={sl.max}
-                      step={sl.key === 'blur' ? 0.5 : 1}
-                      value={editorState.adjustments[sl.key]}
-                      onChange={(e) =>
-                        onEditorStateChange(
-                          {
-                            ...editorState,
-                            adjustments: {
-                              ...editorState.adjustments,
-                              [sl.key]: Number(e.target.value),
-                            },
-                          },
-                          true
-                        )
-                      }
-                      className="w-full accent-[#264A3D]"
-                    />
-                  </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitEditor((prev) => ({
-                      ...prev,
-                      adjustments: { brightness: 100, contrast: 100, saturation: 100, blur: 0, filter: 'none' },
-                    }))
-                  }
-                  className="text-xs font-bold text-[#C96B45] hover:underline"
-                >
-                  Reset Semua Warna &amp; Filter
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: CROP & ROTATE PER PHOTO */}
-          {activeTab === 'crop' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-1.5">
-                {photos.map((p, idx) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setCropPhotoIdx(idx)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-extrabold border ${
-                      cropPhotoIdx === idx
-                        ? 'bg-[#264A3D] text-white border-[#264A3D]'
-                        : 'bg-white text-[#24231F] border-[#24231F]/12'
-                    }`}
-                  >
-                    Pose #{idx + 1}
-                  </button>
-                ))}
-              </div>
-
-              {activeCropPhoto && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-[#24231F]">Putar Foto (Rotate)</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateCropPhoto({
-                          rotate: (((activeCropPhoto.crop.rotate + 90) % 360) as 0 | 90 | 180 | 270),
-                        })
-                      }
-                      className="temu-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" /> Putar 90° ({activeCropPhoto.crop.rotate}°)
-                    </button>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold mb-1">
-                      <span>Zoom / Crop</span>
-                      <span>{activeCropPhoto.crop.zoom.toFixed(2)}×</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={2.4}
-                      step={0.05}
-                      value={activeCropPhoto.crop.zoom}
-                      onChange={(e) => updateCropPhoto({ zoom: Number(e.target.value) })}
-                      className="w-full accent-[#C96B45]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="flex justify-between text-[11px] font-bold mb-1">
-                        <span>Geser Horizontal</span>
-                        <span>{Math.round(activeCropPhoto.crop.offsetX * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-0.45}
-                        max={0.45}
-                        step={0.02}
-                        value={activeCropPhoto.crop.offsetX}
-                        onChange={(e) => updateCropPhoto({ offsetX: Number(e.target.value) })}
-                        className="w-full accent-[#264A3D]"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[11px] font-bold mb-1">
-                        <span>Geser Vertikal</span>
-                        <span>{Math.round(activeCropPhoto.crop.offsetY * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-0.45}
-                        max={0.45}
-                        step={0.02}
-                        value={activeCropPhoto.crop.offsetY}
-                        onChange={(e) => updateCropPhoto({ offsetY: Number(e.target.value) })}
-                        className="w-full accent-[#264A3D]"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => updateCropPhoto({ zoom: 1, offsetX: 0, offsetY: 0, rotate: 0 })}
-                    className="text-xs font-bold text-[#C96B45] hover:underline"
-                  >
-                    Reset Crop Foto Ini
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: STICKERS & EMOJI LIBRARY */}
+          {/* TAB 1: 40 GLOSSY DIE-CUT 3D STICKERS & GRAPHIC BADGES (Screenshot 4!) */}
           {activeTab === 'stickers' && (
             <div className="space-y-3">
-              <div className="text-xs font-extrabold text-[#24231F]">
-                Tap stiker untuk menempel, lalu geser di atas photo strip:
-              </div>
-              <div className="grid grid-cols-6 sm:grid-cols-8 gap-2">
-                {PHOTOBOOTH_STICKERS.map((em) => (
+              <div className="flex flex-wrap gap-1.5">
+                {STICKER_CATEGORIES.map((c) => (
                   <button
-                    key={em}
+                    key={c.id}
                     type="button"
-                    onClick={() => addSticker(em)}
-                    className="h-10 rounded-xl bg-[#FFF7E8] hover:bg-[#F4C66A]/40 border border-[#24231F]/10 text-xl flex items-center justify-center transition hover:scale-110"
+                    onClick={() => setStickerCat(c.id)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-extrabold border transition ${
+                      stickerCat === c.id
+                        ? 'bg-[#264A3D] text-[#FFFDF9] border-[#264A3D]'
+                        : 'bg-[#FFF7E8] text-[#6A6357] border-[#24231F]/10 hover:text-[#24231F]'
+                    }`}
                   >
-                    {em}
+                    {c.label}
                   </button>
                 ))}
               </div>
 
-              {selectedOverlay?.kind === 'sticker' && (
-                <div className="rounded-2xl bg-[#FFF7E8] border border-[#C96B45]/30 p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <span>Ukuran:</span>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={2.2}
-                      step={0.1}
-                      value={editorState.stickers.find((s) => s.id === selectedOverlay.id)?.scale ?? 1}
-                      onChange={(e) =>
-                        onEditorStateChange(
-                          {
-                            ...editorState,
-                            stickers: editorState.stickers.map((s) =>
-                              s.id === selectedOverlay.id ? { ...s, scale: Number(e.target.value) } : s
-                            ),
-                          },
-                          true
-                        )
-                      }
-                      className="w-24 accent-[#C96B45]"
-                    />
-                  </div>
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5 max-h-[340px] overflow-y-auto pr-1">
+                {filteredStickers.map((spec) => (
                   <button
+                    key={spec.id}
                     type="button"
-                    onClick={deleteSelectedOverlay}
-                    className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-3 py-1 text-xs font-bold inline-flex items-center gap-1"
+                    onClick={() => addDieCutSticker(spec)}
+                    title={spec.label}
+                    className="group aspect-square rounded-2xl bg-white hover:bg-[#FFF7E8] border border-[#24231F]/10 hover:border-[#C96B45]/50 p-2 flex items-center justify-center shadow-xs transition hover:-translate-y-0.5 active:scale-95"
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Hapus Stiker
+                    {spec.imageUrl ? (
+                      <img
+                        src={spec.imageUrl}
+                        alt={spec.label}
+                        loading="lazy"
+                        className="h-12 w-12 object-contain drop-shadow-[0_2px_0_#fff] group-hover:scale-110 transition-transform"
+                      />
+                    ) : spec.badgeText ? (
+                      <span
+                        style={{ backgroundColor: spec.badgeBg, color: spec.badgeFg }}
+                        className="rounded-full px-2 py-1 text-[9.5px] font-black leading-tight text-center shadow-sm border-2 border-white"
+                      >
+                        {spec.badgeText}
+                      </span>
+                    ) : (
+                      <span className="text-2xl">{spec.emojiFallback}</span>
+                    )}
                   </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: DOODLE DRAWING */}
+          {activeTab === 'doodle' && (
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-3 text-xs font-semibold text-[#6A6357]">
+                Mode <strong>Draw Aktif!</strong> Coret langsung di atas photo strip di sebelah kiri dengan jari atau mouse.
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {DOODLE_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDoodleColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`h-8 w-8 rounded-full border-2 transition ${
+                      doodleColor === c ? 'border-[#C96B45] scale-110' : 'border-[#24231F]/25'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] font-bold mb-1">
+                  <span>Tebal Kuas</span>
+                  <span>{doodleWidth}px</span>
                 </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={28}
+                  value={doodleWidth}
+                  onChange={(e) => setDoodleWidth(Number(e.target.value))}
+                  className="w-full accent-[#C96B45]"
+                />
+              </div>
+              {editorState.doodles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => commitEditor((prev) => ({ ...prev, doodles: [] }))}
+                  className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-4 py-1.5 text-xs font-bold"
+                >
+                  Hapus Semua Coretan
+                </button>
               )}
             </div>
           )}
 
-          {/* TAB 5: TEXT EDITOR */}
+          {/* TAB 3: TEXT EDITOR */}
           {activeTab === 'text' && (
             <div className="space-y-3">
               <div className="flex gap-2">
@@ -895,7 +625,7 @@ export function PhotoEditor({
                   maxLength={48}
                   onChange={(e) => setNewTextInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && addTextOverlay()}
-                  placeholder="Tulis teks lucu (mis: Bestie 4ever!)"
+                  placeholder="Tulis teks gemas (mis: Bestie Date!)"
                   className="flex-1 rounded-xl bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-2 text-xs font-semibold focus:outline-none focus:border-[#C96B45]"
                 />
                 <button
@@ -906,7 +636,6 @@ export function PhotoEditor({
                   Tambah
                 </button>
               </div>
-
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-1.5">
                   {DOODLE_COLORS.map((c) => (
@@ -933,10 +662,8 @@ export function PhotoEditor({
                   />
                 </div>
               </div>
-
               {editorState.texts.length > 0 && (
                 <div className="space-y-1.5 pt-2 border-t border-[#24231F]/8">
-                  <div className="text-[11px] font-extrabold text-[#6A6357]">Teks di Photo Strip:</div>
                   {editorState.texts.map((t) => (
                     <div
                       key={t.id}
@@ -962,50 +689,301 @@ export function PhotoEditor({
             </div>
           )}
 
-          {/* TAB 6: DOODLE DRAWING */}
-          {activeTab === 'doodle' && (
-            <div className="space-y-3">
-              <div className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-3 text-xs font-semibold text-[#6A6357]">
-                Mode <strong>Doodle Aktif</strong>! Coret langsung di atas gambar photo strip di sebelah kiri.
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {DOODLE_COLORS.map((c) => (
+          {/* TAB 4: FILTERS & ADJUSTMENTS */}
+          {activeTab === 'adjust' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2">
+                {FILTER_PRESETS.map((fp) => (
                   <button
-                    key={c}
+                    key={fp.id}
                     type="button"
-                    onClick={() => setDoodleColor(c)}
-                    style={{ backgroundColor: c }}
-                    className={`h-7 w-7 rounded-full border-2 ${
-                      doodleColor === c ? 'border-[#C96B45] scale-110' : 'border-[#24231F]/25'
+                    onClick={() =>
+                      commitEditor((prev) => ({
+                        ...prev,
+                        adjustments: { ...prev.adjustments, filter: fp.id },
+                      }))
+                    }
+                    className={`rounded-xl border py-2 text-xs font-extrabold transition ${
+                      editorState.adjustments.filter === fp.id
+                        ? 'bg-[#C96B45] text-white border-[#C96B45]'
+                        : 'bg-white text-[#24231F] border-[#24231F]/12'
                     }`}
-                  />
+                  >
+                    {fp.label}
+                  </button>
                 ))}
               </div>
-              <div>
-                <div className="flex justify-between text-[11px] font-bold mb-1">
-                  <span>Tebal Kuas</span>
-                  <span>{doodleWidth}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={28}
-                  value={doodleWidth}
-                  onChange={(e) => setDoodleWidth(Number(e.target.value))}
-                  className="w-full accent-[#C96B45]"
-                />
-              </div>
-              {editorState.doodles.length > 0 && (
+              <div className="space-y-2.5">
+                {[
+                  { key: 'brightness' as const, label: 'Brightness', min: 50, max: 160, unit: '%' },
+                  { key: 'contrast' as const, label: 'Contrast', min: 50, max: 160, unit: '%' },
+                  { key: 'saturation' as const, label: 'Saturation', min: 0, max: 180, unit: '%' },
+                  { key: 'blur' as const, label: 'Soft Blur', min: 0, max: 8, unit: 'px' },
+                ].map((sl) => (
+                  <div key={sl.key}>
+                    <div className="flex justify-between text-[11px] font-bold text-[#24231F] mb-1">
+                      <span>{sl.label}</span>
+                      <span className="text-[#C96B45]">
+                        {editorState.adjustments[sl.key]}
+                        {sl.unit}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={sl.min}
+                      max={sl.max}
+                      step={sl.key === 'blur' ? 0.5 : 1}
+                      value={editorState.adjustments[sl.key]}
+                      onChange={(e) =>
+                        onEditorStateChange(
+                          {
+                            ...editorState,
+                            adjustments: { ...editorState.adjustments, [sl.key]: Number(e.target.value) },
+                          },
+                          true
+                        )
+                      }
+                      className="w-full accent-[#264A3D]"
+                    />
+                  </div>
+                ))}
                 <button
                   type="button"
-                  onClick={() => commitEditor((prev) => ({ ...prev, doodles: [] }))}
-                  className="rounded-full bg-[#FCEEEF] text-[#C96B45] px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1"
+                  onClick={() =>
+                    commitEditor((prev) => ({
+                      ...prev,
+                      adjustments: { brightness: 100, contrast: 100, saturation: 100, blur: 0, filter: 'none' },
+                    }))
+                  }
+                  className="text-xs font-bold text-[#C96B45] hover:underline"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Bersihkan Semua Coretan
+                  Reset Filter
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: CROP & ROTATE */}
+          {activeTab === 'crop' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {photos.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setCropPhotoIdx(idx)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-extrabold border ${
+                      cropPhotoIdx === idx
+                        ? 'bg-[#264A3D] text-white border-[#264A3D]'
+                        : 'bg-white text-[#24231F] border-[#24231F]/12'
+                    }`}
+                  >
+                    Pose #{idx + 1}
+                  </button>
+                ))}
+              </div>
+              {activeCropPhoto && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-[#24231F]">Putar Foto</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCropPhoto({
+                          rotate: (((activeCropPhoto.crop.rotate + 90) % 360) as 0 | 90 | 180 | 270),
+                        })
+                      }
+                      className="temu-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" /> Putar 90° ({activeCropPhoto.crop.rotate}°)
+                    </button>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] font-bold mb-1">
+                      <span>Zoom / Crop</span>
+                      <span>{activeCropPhoto.crop.zoom.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={2.4}
+                      step={0.05}
+                      value={activeCropPhoto.crop.zoom}
+                      onChange={(e) => updateCropPhoto({ zoom: Number(e.target.value) })}
+                      className="w-full accent-[#C96B45]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex justify-between text-[11px] font-bold mb-1">
+                        <span>Geser X</span>
+                        <span>{Math.round(activeCropPhoto.crop.offsetX * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.45}
+                        max={0.45}
+                        step={0.02}
+                        value={activeCropPhoto.crop.offsetX}
+                        onChange={(e) => updateCropPhoto({ offsetX: Number(e.target.value) })}
+                        className="w-full accent-[#264A3D]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] font-bold mb-1">
+                        <span>Geser Y</span>
+                        <span>{Math.round(activeCropPhoto.crop.offsetY * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.45}
+                        max={0.45}
+                        step={0.02}
+                        value={activeCropPhoto.crop.offsetY}
+                        onChange={(e) => updateCropPhoto({ offsetY: Number(e.target.value) })}
+                        className="w-full accent-[#264A3D]"
+                      />
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
           )}
+
+          {/* TAB 6: FRAME, TEMPLATE, LAYOUT & BACKGROUND */}
+          {activeTab === 'template' && (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
+                {PHOTOBOOTH_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() =>
+                      commitEditor((prev) => ({
+                        ...prev,
+                        templateId: tpl.id as PhotoboothTemplateId,
+                        customBgColor: null,
+                        caption: tpl.footerText,
+                      }))
+                    }
+                    className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                      editorState.templateId === tpl.id
+                        ? 'border-[#C96B45] bg-[#FFF7E8]'
+                        : 'border-[#24231F]/10 bg-white'
+                    }`}
+                  >
+                    <span
+                      style={{ background: tpl.bgColor, borderColor: tpl.borderColor }}
+                      className="h-7 w-7 rounded-lg border-2 shrink-0 flex items-center justify-center text-[10px]"
+                    >
+                      <span style={{ color: tpl.accentColor }}>✦</span>
+                    </span>
+                    <span className="text-[11px] font-extrabold text-[#24231F] truncate">{tpl.name}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                {STRIP_LAYOUTS.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => commitEditor((prev) => ({ ...prev, layoutId: l.id as StripLayoutId }))}
+                    className={`rounded-xl border py-1.5 text-[11px] font-extrabold ${
+                      editorState.layoutId === l.id
+                        ? 'bg-[#264A3D] text-white border-[#264A3D]'
+                        : 'bg-white text-[#24231F] border-[#24231F]/12'
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold mb-1">Custom Caption</label>
+                  <input
+                    type="text"
+                    value={editorState.caption}
+                    maxLength={60}
+                    onChange={(e) => onEditorStateChange({ ...editorState, caption: e.target.value }, true)}
+                    className="w-full rounded-xl bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-1.5 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold mb-1">
+                    Frame Padding ({Math.round(editorState.framePadding * 100)}%)
+                  </label>
+                  <input
+                    type="range"
+                    min={70}
+                    max={140}
+                    value={Math.round(editorState.framePadding * 100)}
+                    onChange={(e) =>
+                      onEditorStateChange({ ...editorState, framePadding: Number(e.target.value) / 100 }, true)
+                    }
+                    className="w-full accent-[#C96B45]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {BG_SWATCHES.map((hex, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => commitEditor((prev) => ({ ...prev, customBgColor: hex }))}
+                    style={{ backgroundColor: hex ?? '#FFF7E8' }}
+                    className={`h-7 w-7 rounded-full border-2 ${
+                      editorState.customBgColor === hex ? 'border-[#C96B45] scale-110' : 'border-[#24231F]/20'
+                    }`}
+                  >
+                    {hex === null && <span className="text-[8.5px] font-black text-[#6A6357]">Auto</span>}
+                  </button>
+                ))}
+                <label className="inline-flex items-center gap-1 rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1 text-[10.5px] font-bold cursor-pointer">
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    value={editorState.customBgColor ?? '#FFF7E8'}
+                    onChange={(e) => onEditorStateChange({ ...editorState, customBgColor: e.target.value }, true)}
+                    className="h-4 w-4 border-0 bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold text-[#24231F]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editorState.showDate}
+                    onChange={(e) => commitEditor((prev) => ({ ...prev, showDate: e.target.checked }))}
+                    className="accent-[#264A3D]"
+                  />
+                  Tanggal
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editorState.showLogo}
+                    onChange={(e) => commitEditor((prev) => ({ ...prev, showLogo: e.target.checked }))}
+                    className="accent-[#264A3D]"
+                  />
+                  Logo TemuKuy
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom Full-Width Finish Button (Just like Screenshot 4!) */}
+          <button
+            type="button"
+            onClick={onFinishToDone}
+            className="w-full rounded-full bg-gradient-to-r from-[#C96B45] via-[#D94B7A] to-[#C96B45] hover:brightness-105 text-white py-3 text-sm font-black shadow-[0_8px_22px_-6px_rgba(217,75,122,0.5)] transition"
+          >
+            Finish &amp; Cetak Photo Strip ✨
+          </button>
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@
     "check": "tsx server/self-check.ts"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
     "@supabase/supabase-js": "^2.49.4",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
