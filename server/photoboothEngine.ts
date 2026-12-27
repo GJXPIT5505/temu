@@ -14,8 +14,13 @@ const MAX_PREVIEW_BYTES = 180_000; // compact live camera thumbnail (~30-80KB JP
 const MAX_SHOT_BYTES = 650_000; // crisp compressed JPEG shot (~150-350KB)
 
 const VALID_TEMPLATES = new Set<string>(PHOTOBOOTH_TEMPLATES.map((t) => t.id));
-const VALID_LAYOUTS = new Set<string>(['1x4', '2x2', '1x6', '2x3', 'custom']);
+const VALID_LAYOUTS = new Set<string>(['1x4', '2x2', '1x2', '1x1', '1x6', '2x3', 'custom']);
 const VALID_CAMERA_STATUS = new Set<string>(['off', 'requesting', 'ready', 'capturing', 'error']);
+
+function sanitizeCaptureCount(raw: unknown): 1 | 2 | 4 | 6 {
+  if (raw === 1 || raw === 2 || raw === 4 || raw === 6) return raw;
+  return 4;
+}
 
 function generateCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -84,7 +89,7 @@ export class PhotoboothRoomEngine {
       mode?: PhotoboothMode;
       templateId?: PhotoboothTemplateId;
       layoutId?: StripLayoutId;
-      captureCount?: 4 | 6;
+      captureCount?: 1 | 2 | 4 | 6;
     }
   ): { room?: PhotoboothRoomState; error?: string } {
     this.pruneExpired();
@@ -98,7 +103,7 @@ export class PhotoboothRoomEngine {
       options?.templateId && VALID_TEMPLATES.has(options.templateId) ? options.templateId : 'classic';
     const layoutId: StripLayoutId | undefined =
       options?.layoutId && VALID_LAYOUTS.has(options.layoutId) ? options.layoutId : undefined;
-    const captureCount: 4 | 6 = options?.captureCount === 6 ? 6 : 4;
+    const captureCount = sanitizeCaptureCount(options?.captureCount);
 
     let code = generateCode();
     while (this.codeToId.has(code)) code = generateCode();
@@ -229,7 +234,7 @@ export class PhotoboothRoomEngine {
   updateConfig(
     roomId: string,
     userId: string,
-    patch: { templateId?: PhotoboothTemplateId; layoutId?: StripLayoutId; captureCount?: 4 | 6 }
+    patch: { templateId?: PhotoboothTemplateId; layoutId?: StripLayoutId; captureCount?: 1 | 2 | 4 | 6 }
   ): { room?: PhotoboothRoomState; error?: string } {
     const room = this.rooms.get(roomId);
     if (!room) return { error: 'Room tidak ditemukan.' };
@@ -244,7 +249,7 @@ export class PhotoboothRoomEngine {
       room.layoutId = patch.layoutId;
       room.editorState.layoutId = patch.layoutId;
     }
-    if (patch.captureCount === 4 || patch.captureCount === 6) {
+    if (patch.captureCount === 1 || patch.captureCount === 2 || patch.captureCount === 4 || patch.captureCount === 6) {
       room.captureCount = patch.captureCount;
     }
     return { room: this.snapshot(room) };
@@ -403,6 +408,9 @@ export class PhotoboothRoomEngine {
           ? Math.max(0.7, Math.min(1.4, nextState.framePadding))
           : cur.framePadding,
       caption: typeof nextState.caption === 'string' ? nextState.caption.slice(0, 80) : cur.caption,
+      songLyricLines: Array.isArray(nextState.songLyricLines)
+        ? nextState.songLyricLines.slice(0, 6).map((l) => String(l ?? '').slice(0, 64))
+        : cur.songLyricLines ?? [],
       showDate: typeof nextState.showDate === 'boolean' ? nextState.showDate : cur.showDate,
       showLogo: typeof nextState.showLogo === 'boolean' ? nextState.showLogo : cur.showLogo,
       stickers,

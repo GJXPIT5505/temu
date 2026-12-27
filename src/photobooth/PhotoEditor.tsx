@@ -19,10 +19,13 @@ import {
   DIE_CUT_STICKERS,
   FILTER_PRESETS,
   PHOTOBOOTH_TEMPLATES,
+  QUICK_TEXT_CHIPS,
+  SONG_LYRIC_PACKS,
   STRIP_LAYOUTS,
   type CapturedPhotoItem,
   type DieCutStickerSpec,
   type DoodleStroke,
+  type OverlayFontFamily,
   type PhotoboothEditorState,
   type PhotoboothTemplateId,
   type StickerCategory,
@@ -43,7 +46,18 @@ interface PhotoEditorProps {
   onFinishToDone: () => void;
 }
 
-const DOODLE_COLORS = ['#FFFDF9', '#18181B', '#C96B45', '#F4C66A', '#EC4899', '#38BDF8', '#22C55E', '#A855F7'];
+const DOODLE_COLORS = [
+  '#F472B6',
+  '#EF4444',
+  '#FB923C',
+  '#FACC15',
+  '#4ADE80',
+  '#3B82F6',
+  '#A855F7',
+  '#92400E',
+  '#18181B',
+  '#FFFDF9',
+];
 const BG_SWATCHES = [null, '#1E1D1B', '#FFFDF9', '#FDE4EC', '#DCE8F5', '#EFE8D8', '#FFF2CC', '#7F1D1D', '#F7E7FF'];
 
 const STICKER_CATEGORIES: { id: 'all' | StickerCategory; label: string }[] = [
@@ -77,6 +91,7 @@ export function PhotoEditor({
   const [newTextInput, setNewTextInput] = useState('');
   const [newTextColor, setNewTextColor] = useState('#FFFDF9');
   const [newTextSize, setNewTextSize] = useState(32);
+  const [newTextFont, setNewTextFont] = useState<OverlayFontFamily>('bold');
 
   const [doodleColor, setDoodleColor] = useState('#EC4899');
   const [doodleWidth, setDoodleWidth] = useState(10);
@@ -316,18 +331,27 @@ export function PhotoEditor({
     setSelectedOverlay({ kind: 'sticker', id });
   };
 
-  const addTextOverlay = () => {
-    const trimmed = newTextInput.trim();
+  const addTextOverlay = (presetText?: string) => {
+    const trimmed = (presetText ?? newTextInput).trim();
     if (!trimmed) return;
     const id = `tx-${Date.now()}`;
     commitEditor((prev) => ({
       ...prev,
       texts: [
         ...prev.texts,
-        { id, text: trimmed.slice(0, 48), x: 0.5, y: 0.5, color: newTextColor, size: newTextSize, bold: true },
+        {
+          id,
+          text: trimmed.slice(0, 48),
+          x: 0.5,
+          y: 0.16 + Math.min(0.65, prev.texts.length * 0.14),
+          color: newTextColor,
+          size: newTextSize,
+          bold: true,
+          fontFamily: newTextFont,
+        },
       ],
     }));
-    setNewTextInput('');
+    if (!presetText) setNewTextInput('');
     setSelectedOverlay({ kind: 'text', id });
   };
 
@@ -615,9 +639,23 @@ export function PhotoEditor({
             </div>
           )}
 
-          {/* TAB 3: TEXT EDITOR */}
+          {/* TAB 3: TEXT EDITOR + VIRAL CHIPS + FONT CARDS + SONG LYRICS (Screenshot 3!) */}
           {activeTab === 'text' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {/* Quick Viral Phrase Chips */}
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_TEXT_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => addTextOverlay(chip)}
+                    className="rounded-full bg-[#F5E9D6]/80 hover:bg-[#FCE7F3] border border-[#24231F]/10 hover:border-[#D94B7A]/40 px-3 py-1 text-[11px] font-bold text-[#24231F] transition"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -625,43 +663,150 @@ export function PhotoEditor({
                   maxLength={48}
                   onChange={(e) => setNewTextInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && addTextOverlay()}
-                  placeholder="Tulis teks gemas (mis: Bestie Date!)"
-                  className="flex-1 rounded-xl bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-2 text-xs font-semibold focus:outline-none focus:border-[#C96B45]"
+                  placeholder="Atau ketik teks bebas di sini…"
+                  className="flex-1 rounded-xl bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-2 text-xs font-semibold focus:outline-none focus:border-[#D94B7A]"
                 />
                 <button
                   type="button"
-                  onClick={addTextOverlay}
+                  onClick={() => addTextOverlay()}
                   className="temu-btn-primary rounded-xl px-4 py-2 text-xs font-extrabold"
                 >
                   Tambah
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1.5">
+
+              {/* COLOUR Swatches */}
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357]">COLOUR</div>
+                <div className="flex flex-wrap items-center gap-2">
                   {DOODLE_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
-                      onClick={() => setNewTextColor(c)}
+                      onClick={() => {
+                        setNewTextColor(c);
+                        if (selectedOverlay?.kind === 'text') {
+                          onEditorStateChange(
+                            {
+                              ...editorState,
+                              texts: editorState.texts.map((t) =>
+                                t.id === selectedOverlay.id ? { ...t, color: c } : t
+                              ),
+                            },
+                            true
+                          );
+                        }
+                      }}
                       style={{ backgroundColor: c }}
-                      className={`h-6 w-6 rounded-full border-2 ${
-                        newTextColor === c ? 'border-[#C96B45] scale-110' : 'border-[#24231F]/20'
+                      className={`h-7 w-7 rounded-full border-2 transition ${
+                        newTextColor === c ? 'border-[#D94B7A] scale-110 ring-2 ring-[#D94B7A]/30' : 'border-[#24231F]/20'
                       }`}
                     />
                   ))}
                 </div>
-                <div className="flex items-center gap-1.5 text-xs font-bold">
-                  <span>Ukuran:</span>
-                  <input
-                    type="range"
-                    min={18}
-                    max={56}
-                    value={newTextSize}
-                    onChange={(e) => setNewTextSize(Number(e.target.value))}
-                    className="w-24 accent-[#264A3D]"
-                  />
+              </div>
+
+              {/* FONT Picker Cards (Bold / Serif / Typewriter) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357]">FONT</span>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <span>Ukuran:</span>
+                    <input
+                      type="range"
+                      min={18}
+                      max={56}
+                      value={newTextSize}
+                      onChange={(e) => setNewTextSize(Number(e.target.value))}
+                      className="w-20 accent-[#264A3D]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'bold', label: 'Bold', sampleClass: 'font-sans font-extrabold' },
+                      { id: 'serif', label: 'Serif', sampleClass: 'font-serif font-semibold' },
+                      { id: 'typewriter', label: 'Typewriter', sampleClass: 'font-mono font-bold' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setNewTextFont(f.id);
+                        if (selectedOverlay?.kind === 'text') {
+                          onEditorStateChange(
+                            {
+                              ...editorState,
+                              texts: editorState.texts.map((t) =>
+                                t.id === selectedOverlay.id ? { ...t, fontFamily: f.id } : t
+                              ),
+                            },
+                            true
+                          );
+                        }
+                      }}
+                      className={`rounded-2xl border-2 py-2 px-2 flex flex-col items-center justify-center transition ${
+                        newTextFont === f.id
+                          ? 'border-[#D94B7A] bg-[#FDF2F8] text-[#24231F]'
+                          : 'border-[#24231F]/10 bg-white text-[#6A6357]'
+                      }`}
+                    >
+                      <span className={`text-base ${f.sampleClass}`}>Aa</span>
+                      <span className="text-[10px] font-bold">{f.label}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
+
+              {/* Song Lyrics on Photo Frames */}
+              <div className="pt-2 border-t border-[#24231F]/8 space-y-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#C96B45]">
+                  🎵 LIRIK LAGU DI TIAP FOTO
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SONG_LYRIC_PACKS.map((pack) => {
+                    const isPicked =
+                      (pack.lines.length === 0 && (editorState.songLyricLines?.length ?? 0) === 0) ||
+                      (pack.lines.length > 0 && editorState.songLyricLines?.[0] === pack.lines[0]);
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        onClick={() => commitEditor((prev) => ({ ...prev, songLyricLines: pack.lines }))}
+                        className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold border transition ${
+                          isPicked
+                            ? 'bg-[#264A3D] text-[#F4C66A] border-[#264A3D]'
+                            : 'bg-[#FFF7E8] text-[#24231F] border-[#24231F]/12'
+                        }`}
+                      >
+                        {pack.title}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(editorState.songLyricLines?.length ?? 0) > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {editorState.songLyricLines.slice(0, Math.max(1, photos.length)).map((line, i) => (
+                      <input
+                        key={i}
+                        type="text"
+                        value={line}
+                        maxLength={60}
+                        onChange={(e) => {
+                          const nextLines = [...editorState.songLyricLines];
+                          nextLines[i] = e.target.value;
+                          onEditorStateChange({ ...editorState, songLyricLines: nextLines }, true);
+                        }}
+                        placeholder={`Lirik foto #${i + 1}`}
+                        className="rounded-lg bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1 text-[11px] font-mono"
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {editorState.texts.length > 0 && (
                 <div className="space-y-1.5 pt-2 border-t border-[#24231F]/8">
                   {editorState.texts.map((t) => (

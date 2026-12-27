@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
+  ArrowRight,
   Camera,
   CameraOff,
   Check,
   FlipHorizontal2,
   Hand,
   Image as ImageIcon,
+  Music,
+  PersonStanding,
   RefreshCw,
   RotateCcw,
   Shuffle,
@@ -18,14 +21,13 @@ import {
   VolumeX,
   Zap,
   ZapOff,
-  ArrowRight,
-  PersonStanding,
 } from 'lucide-react';
 import {
   CAMERA_AR_PROPS,
   CAMERA_FACE_FILTERS,
   PHOTOBOOTH_SCENES,
   POSE_PROMPTS,
+  SONG_LYRIC_PACKS,
   type CameraArPropId,
   type CameraFaceFilterId,
   type CameraSceneId,
@@ -34,15 +36,17 @@ import {
   type PhotoboothMode,
   type PhotoboothRoomState,
 } from '../../shared/photoboothTypes';
-import type { ImageSegmenter } from '@mediapipe/tasks-vision';
-import { getLivePersonSegmenter } from './liveSegmenter';
+import type { FaceLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { getLiveFaceLandmarker, getLivePersonSegmenter } from './liveSegmenter';
 import { photoboothAudio } from './shutterAudio';
 import { TemuAvatar } from '../components/Illustrations';
 
 interface CameraStudioProps {
   mode: PhotoboothMode;
-  captureCount: 4 | 6;
-  onCaptureCountChange?: (count: 4 | 6) => void;
+  captureCount: 1 | 2 | 4 | 6;
+  onCaptureCountChange?: (count: 1 | 2 | 4 | 6) => void;
+  songLyricLines: string[];
+  onSongLyricLinesChange: (lines: string[]) => void;
   currentUserId: string;
   currentUserName: string;
   onSoloComplete: (photos: CapturedPhotoItem[]) => void;
@@ -55,100 +59,296 @@ interface CameraStudioProps {
   onRoomProceedEditor?: () => void;
 }
 
-function drawCuteArProp(
+interface TrackedFaceBox {
+  foreheadX: number;
+  foreheadY: number;
+  eyeCenterX: number;
+  eyeCenterY: number;
+  leftCheekX: number;
+  leftCheekY: number;
+  rightCheekX: number;
+  rightCheekY: number;
+  headWidth: number;
+  roll: number;
+}
+
+/** Draws illustrated face-tracked headwear, ears, sunglasses & blush following exact head position & tilt! */
+function drawFaceTrackedArProp(
   ctx: CanvasRenderingContext2D,
   propId: CameraArPropId,
-  w: number,
-  h: number,
+  face: TrackedFaceBox,
   nowMs: number
 ) {
   if (propId === 'none') return;
-  ctx.save();
-  const cx = w * 0.5;
-  const topY = h * 0.16;
+  const hw = face.headWidth;
 
-  if (propId === 'cat-ears') {
-    const drawEar = (side: -1 | 1) => {
+  ctx.save();
+  if (propId === 'sunglasses') {
+    ctx.translate(face.eyeCenterX, face.eyeCenterY);
+    ctx.rotate(face.roll);
+    const gw = hw * 0.44;
+    const gh = hw * 0.24;
+    const bridge = hw * 0.08;
+    ctx.fillStyle = '#18181B';
+    ctx.strokeStyle = '#F4C66A';
+    ctx.lineWidth = Math.max(2, hw * 0.02);
+    // Left lens
+    ctx.beginPath();
+    ctx.roundRect(-bridge / 2 - gw, -gh / 2, gw, gh, gh * 0.35);
+    ctx.fill();
+    ctx.stroke();
+    // Right lens
+    ctx.beginPath();
+    ctx.roundRect(bridge / 2, -gh / 2, gw, gh, gh * 0.35);
+    ctx.fill();
+    ctx.stroke();
+    // Bridge
+    ctx.beginPath();
+    ctx.moveTo(-bridge / 2, -gh * 0.12);
+    ctx.lineTo(bridge / 2, -gh * 0.12);
+    ctx.stroke();
+    // Gloss reflection streak
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(-bridge / 2 - gw * 0.78, -gh * 0.3, gw * 0.22, gh * 0.55);
+    ctx.fillRect(bridge / 2 + gw * 0.18, -gh * 0.3, gw * 0.22, gh * 0.55);
+    ctx.restore();
+    return;
+  }
+
+  if (propId === 'blush-cute') {
+    const drawCheek = (cx: number, cy: number) => {
+      const r = hw * 0.22;
+      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+      g.addColorStop(0, 'rgba(255, 118, 162, 0.58)');
+      g.addColorStop(1, 'rgba(255, 118, 162, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    drawCheek(face.leftCheekX, face.leftCheekY);
+    drawCheek(face.rightCheekX, face.rightCheekY);
+    ctx.restore();
+    return;
+  }
+
+  // Head-mounted props anchor right onto the tracked forehead and tilt with head roll!
+  ctx.translate(face.foreheadX, face.foreheadY);
+  ctx.rotate(face.roll);
+
+  if (propId === 'elf-hat') {
+    // Festive watercolor green Elf Hat with red-and-white striped brim & jingling golden bell (Screenshot 2!)
+    const sway = Math.sin(nowMs * 0.005) * 0.06;
+    // Hat cone
+    ctx.save();
+    ctx.rotate(sway);
+    const grad = ctx.createLinearGradient(-hw * 0.4, -hw * 0.9, hw * 0.5, 0);
+    grad.addColorStop(0, '#4ADE80');
+    grad.addColorStop(0.6, '#22C55E');
+    grad.addColorStop(1, '#15803D');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.52, hw * 0.08);
+    ctx.quadraticCurveTo(-hw * 0.35, -hw * 0.78, hw * 0.22, -hw * 0.95);
+    ctx.quadraticCurveTo(hw * 0.65, -hw * 0.95, hw * 0.56, -hw * 0.58);
+    ctx.quadraticCurveTo(hw * 0.32, -hw * 0.68, hw * 0.52, hw * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#14532D';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Jingling golden bell at tip
+    ctx.fillStyle = '#FACC15';
+    ctx.strokeStyle = '#A16207';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(hw * 0.56, -hw * 0.54, hw * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FEF9C3';
+    ctx.beginPath();
+    ctx.arc(hw * 0.52, -hw * 0.58, hw * 0.035, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Red-and-white striped cozy cuff brim
+    const brimW = hw * 1.18;
+    const brimH = hw * 0.28;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-brimW / 2, -brimH * 0.45, brimW, brimH, brimH * 0.45);
+    ctx.clip();
+    ctx.fillStyle = '#FFFDF9';
+    ctx.fillRect(-brimW / 2, -brimH * 0.45, brimW, brimH);
+    ctx.fillStyle = '#DC2626';
+    const stripes = 8;
+    const sw = brimW / stripes;
+    for (let i = 0; i < stripes; i += 2) {
+      ctx.fillRect(-brimW / 2 + i * sw, -brimH * 0.45, sw * 0.58, brimH);
+    }
+    ctx.restore();
+    ctx.strokeStyle = '#991B1B';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-brimW / 2, -brimH * 0.45, brimW, brimH, brimH * 0.45);
+    ctx.stroke();
+  } else if (propId === 'santa-hat') {
+    const grad = ctx.createLinearGradient(0, -hw * 0.9, 0, 0);
+    grad.addColorStop(0, '#EF4444');
+    grad.addColorStop(1, '#B91C1C');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.54, hw * 0.05);
+    ctx.quadraticCurveTo(-hw * 0.15, -hw * 0.92, hw * 0.62, -hw * 0.42);
+    ctx.quadraticCurveTo(hw * 0.44, -hw * 0.15, hw * 0.54, hw * 0.05);
+    ctx.closePath();
+    ctx.fill();
+    // Fluffy white pom-pom
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(hw * 0.62, -hw * 0.42, hw * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    // Fluffy white brim
+    for (let i = -4; i <= 4; i++) {
+      ctx.beginPath();
+      ctx.arc(i * hw * 0.13, hw * 0.02, hw * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (propId === 'reindeer') {
+    // Antlers + cute red bow headband
+    ctx.strokeStyle = '#92400E';
+    ctx.lineWidth = Math.max(6, hw * 0.065);
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(side * hw * 0.28, -hw * 0.05);
+      ctx.quadraticCurveTo(side * hw * 0.48, -hw * 0.42, side * hw * 0.54, -hw * 0.72);
+      ctx.moveTo(side * hw * 0.44, -hw * 0.38);
+      ctx.lineTo(side * hw * 0.68, -hw * 0.48);
+      ctx.moveTo(side * hw * 0.48, -hw * 0.54);
+      ctx.lineTo(side * hw * 0.28, -hw * 0.66);
+      ctx.stroke();
+    }
+    // Holly & berries center
+    ctx.fillStyle = '#16A34A';
+    ctx.beginPath();
+    ctx.ellipse(-hw * 0.12, -hw * 0.05, hw * 0.11, hw * 0.055, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(hw * 0.12, -hw * 0.05, hw * 0.11, hw * 0.055, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.arc(0, -hw * 0.06, hw * 0.055, 0, Math.PI * 2);
+    ctx.arc(-hw * 0.06, -hw * 0.01, hw * 0.045, 0, Math.PI * 2);
+    ctx.arc(hw * 0.06, -hw * 0.01, hw * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (propId === 'pink-beanie') {
+    // Cozy knitted pastel pink beanie with pom-pom
+    ctx.fillStyle = '#FBCFE8';
+    ctx.strokeStyle = '#F472B6';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, -hw * 0.02, hw * 0.56, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Pom-pom
+    ctx.fillStyle = '#FFFDF9';
+    ctx.beginPath();
+    ctx.arc(0, -hw * 0.6, hw * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Ribbed cuff
+    ctx.fillStyle = '#F9A8D4';
+    ctx.beginPath();
+    ctx.roundRect(-hw * 0.6, -hw * 0.08, hw * 1.2, hw * 0.24, hw * 0.12);
+    ctx.fill();
+    ctx.stroke();
+  } else if (propId === 'flower-crown') {
+    const items = [-0.42, -0.21, 0, 0.21, 0.42];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    items.forEach((off, i) => {
+      const sz = Math.round(hw * (i === 2 ? 0.3 : 0.24));
+      ctx.font = `${sz}px "Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+      ctx.fillText(i % 2 === 0 ? '🌸' : '🌼', off * hw, Math.abs(off) * hw * 0.22 - hw * 0.08);
+    });
+  } else if (propId === 'cat-ears') {
+    for (const side of [-1, 1] as const) {
       ctx.save();
-      ctx.translate(cx + side * w * 0.18, topY + h * 0.04);
-      ctx.rotate(side * 0.22);
+      ctx.translate(side * hw * 0.36, -hw * 0.1);
+      ctx.rotate(side * 0.24);
       ctx.fillStyle = '#24231F';
       ctx.beginPath();
-      ctx.moveTo(0, -h * 0.13);
-      ctx.lineTo(-w * 0.09, h * 0.05);
-      ctx.lineTo(w * 0.09, h * 0.05);
+      ctx.moveTo(0, -hw * 0.38);
+      ctx.lineTo(-hw * 0.22, hw * 0.12);
+      ctx.lineTo(hw * 0.22, hw * 0.12);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#F9A8D4';
       ctx.beginPath();
-      ctx.moveTo(0, -h * 0.09);
-      ctx.lineTo(-w * 0.05, h * 0.03);
-      ctx.lineTo(w * 0.05, h * 0.03);
+      ctx.moveTo(0, -hw * 0.24);
+      ctx.lineTo(-hw * 0.12, hw * 0.06);
+      ctx.lineTo(hw * 0.12, hw * 0.06);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
-    };
-    drawEar(-1);
-    drawEar(1);
+    }
   } else if (propId === 'bunny-ears') {
-    const drawBunny = (side: -1 | 1) => {
+    for (const side of [-1, 1] as const) {
       ctx.save();
-      ctx.translate(cx + side * w * 0.13, topY + h * 0.02);
+      ctx.translate(side * hw * 0.26, -hw * 0.12);
       ctx.rotate(side * (0.14 + Math.sin(nowMs * 0.004) * 0.04));
       ctx.fillStyle = '#FFFDF9';
-      ctx.strokeStyle = '#F3C7C7';
+      ctx.strokeStyle = '#F9A8D4';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.ellipse(0, -h * 0.08, w * 0.055, h * 0.14, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -hw * 0.34, hw * 0.14, hw * 0.42, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#FBCFE8';
       ctx.beginPath();
-      ctx.ellipse(0, -h * 0.075, w * 0.028, h * 0.095, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -hw * 0.32, hw * 0.07, hw * 0.28, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    };
-    drawBunny(-1);
-    drawBunny(1);
-  } else if (propId === 'heart-crown') {
-    const hearts = [-0.22, -0.11, 0, 0.11, 0.22];
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    hearts.forEach((off, i) => {
-      const bob = Math.sin(nowMs * 0.005 + i) * 5;
-      const sz = i === 2 ? Math.round(w * 0.085) : Math.round(w * 0.062);
-      ctx.font = `${sz}px "Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-      ctx.fillText(i % 2 === 0 ? '💖' : '🌸', cx + off * w, topY + Math.abs(off) * h * 0.22 + bob);
-    });
-  } else if (propId === 'sparkle-aura') {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const spots = [
-      [0.14, 0.16, '✨'],
-      [0.86, 0.18, '🌟'],
-      [0.12, 0.78, '💫'],
-      [0.88, 0.76, '✨'],
-      [0.24, 0.1, '⭐'],
-      [0.76, 0.11, '💖'],
-    ] as const;
-    spots.forEach(([sx, sy, em], i) => {
-      const pulse = 0.88 + Math.sin(nowMs * 0.006 + i * 1.3) * 0.18;
-      ctx.font = `${Math.round(w * 0.065 * pulse)}px "Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-      ctx.fillText(em, sx * w, sy * h);
-    });
-  } else if (propId === 'blush-cute') {
-    const drawCheek = (xPos: number) => {
-      const grad = ctx.createRadialGradient(xPos, h * 0.56, 4, xPos, h * 0.56, w * 0.09);
-      grad.addColorStop(0, 'rgba(255, 132, 168, 0.55)');
-      grad.addColorStop(1, 'rgba(255, 132, 168, 0)');
-      ctx.fillStyle = grad;
+    }
+  } else if (propId === 'dog-ears') {
+    for (const side of [-1, 1] as const) {
+      ctx.save();
+      ctx.translate(side * hw * 0.5, hw * 0.05);
+      ctx.rotate(side * 0.38);
+      ctx.fillStyle = '#D99B66';
+      ctx.strokeStyle = '#925B2E';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(xPos, h * 0.56, w * 0.09, 0, Math.PI * 2);
+      ctx.ellipse(0, hw * 0.18, hw * 0.16, hw * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
-    };
-    drawCheek(w * 0.34);
-    drawCheek(w * 0.66);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (propId === 'bear-ears') {
+    for (const side of [-1, 1] as const) {
+      ctx.fillStyle = '#92400E';
+      ctx.beginPath();
+      ctx.arc(side * hw * 0.42, -hw * 0.18, hw * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.arc(side * hw * 0.42, -hw * 0.18, hw * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (propId === 'heart-crown') {
+    const offs = [-0.42, -0.21, 0, 0.21, 0.42];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    offs.forEach((off, i) => {
+      const bob = Math.sin(nowMs * 0.005 + i) * 4;
+      const sz = Math.round(hw * (i === 2 ? 0.3 : 0.22));
+      ctx.font = `${sz}px "Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+      ctx.fillText(i % 2 === 0 ? '💖' : '✨', off * hw, Math.abs(off) * hw * 0.2 - hw * 0.14 + bob);
+    });
   }
+
   ctx.restore();
 }
 
@@ -156,6 +356,8 @@ export function CameraStudio({
   mode,
   captureCount,
   onCaptureCountChange,
+  songLyricLines,
+  onSongLyricLinesChange,
   currentUserId,
   currentUserName,
   onSoloComplete,
@@ -176,7 +378,9 @@ export function CameraStudio({
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const segmenterRef = useRef<ImageSegmenter | null>(null);
+  const faceLandmarkerRef = useRef<FaceLandmarker | null>(null);
   const sceneImgMapRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const smoothFaceRef = useRef<TrackedFaceBox | null>(null);
 
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('off');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -184,14 +388,16 @@ export function CameraStudio({
   const [mirrored, setMirrored] = useState(true);
   const [muted, setMuted] = useState(false);
 
-  // Studio Creative Tabs (Reference Screenshot 2!)
+  // Studio Tabs: Background vs Face Filter + Song Lyrics drawer
   const [studioPanelTab, setStudioPanelTab] = useState<'background' | 'filter'>('background');
+  const [showSongDrawer, setShowSongDrawer] = useState(false);
+  const [selectedSongId, setSelectedSongId] = useState<string>('none');
   const [sceneId, setSceneId] = useState<CameraSceneId>('none');
-  const [segmenterLoading, setSegmenterLoading] = useState(false);
+  const [aiLoadingLabel, setAiLoadingLabel] = useState<string | null>(null);
   const [faceFilterId, setFaceFilterId] = useState<CameraFaceFilterId>('natural');
   const [arPropId, setArPropId] = useState<CameraArPropId>('none');
 
-  // Quick Studio Toggles (3s/5s, Auto/1by1, Guide, Flash, Flip, Sound)
+  // Quick Studio Toggles (3s/5s, 1by1/Auto, Guide, Flash, Flip, Song)
   const [timerSec, setTimerSec] = useState<3 | 5>(3);
   const [shootMode, setShootMode] = useState<'auto' | 'one-by-one'>('one-by-one');
   const [showPoseGuide, setShowPoseGuide] = useState(false);
@@ -202,7 +408,6 @@ export function CameraStudio({
   const [flashActive, setFlashActive] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
 
-  // Solo captured photos
   const [soloPhotos, setSoloPhotos] = useState<(CapturedPhotoItem | null)[]>(() =>
     Array.from({ length: captureCount }, () => null)
   );
@@ -212,7 +417,6 @@ export function CameraStudio({
   const lastTriggeredCountdownRef = useRef<number>(0);
   const autoAbortRef = useRef(false);
 
-  // Live settings refs for smooth 30fps canvas compositor loop
   const sceneIdRef = useRef<CameraSceneId>(sceneId);
   const faceFilterRef = useRef<CameraFaceFilterId>(faceFilterId);
   const arPropRef = useRef<CameraArPropId>(arPropId);
@@ -231,7 +435,7 @@ export function CameraStudio({
     mirroredRef.current = mirrored;
   }, [mirrored]);
 
-  // Preload chosen virtual scene image & lazy-init MediaPipe AI segmenter when user selects a scene!
+  // Lazy-load AI Person Segmenter only when a virtual background scene is chosen
   useEffect(() => {
     if (sceneId === 'none') return;
     const spec = PHOTOBOOTH_SCENES.find((s) => s.id === sceneId);
@@ -242,13 +446,25 @@ export function CameraStudio({
       img.src = spec.imageUrl;
     }
     if (!segmenterRef.current) {
-      setSegmenterLoading(true);
+      setAiLoadingLabel('Memuat AI Background…');
       void getLivePersonSegmenter().then((seg) => {
         segmenterRef.current = seg;
-        setSegmenterLoading(false);
+        setAiLoadingLabel(null);
       });
     }
   }, [sceneId]);
+
+  // Lazy-load AI FaceLandmarker only when an AR face filter is chosen so it tracks head position & tilt!
+  useEffect(() => {
+    if (arPropId === 'none') return;
+    if (!faceLandmarkerRef.current) {
+      setAiLoadingLabel('Memuat Face Tracking…');
+      void getLiveFaceLandmarker().then((fl) => {
+        faceLandmarkerRef.current = fl;
+        setAiLoadingLabel(null);
+      });
+    }
+  }, [arPropId]);
 
   useEffect(() => {
     if (isMultiplayer) return;
@@ -282,14 +498,15 @@ export function CameraStudio({
       setCameraStatus('requesting');
       onRoomCameraStatus?.('requesting');
 
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
       try {
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: desiredFacing },
-              width: { ideal: 960 },
-              height: { ideal: 720 },
+              width: { ideal: isMobile ? 640 : 960 },
+              height: { ideal: isMobile ? 480 : 720 },
             },
             audio: false,
           });
@@ -321,7 +538,6 @@ export function CameraStudio({
     [facingMode, onRoomCameraStatus, stopCamera]
   );
 
-  // Privacy guarantee: ALWAYS stop camera hardware immediately on unmount!
   useEffect(() => {
     return () => {
       autoAbortRef.current = true;
@@ -332,11 +548,19 @@ export function CameraStudio({
     };
   }, []);
 
-  // Real-Time Live Canvas Compositor (Renders Video + Virtual AI Scene + Face Filter + AR Props!)
+  // Real-Time Mobile-Safe Compositor Loop (AI Virtual Background + Real Face-Tracked AR Filters!)
   useEffect(() => {
     if (cameraStatus !== 'ready') return;
     let rafId = 0;
     let lastVideoTime = -1;
+    let lastAiAt = 0;
+
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+    const w = isMobile ? 480 : 640;
+    const h = isMobile ? 360 : 480;
+    const aiIntervalMs = isMobile ? 55 : 33; // ~18fps AI tracking on phones, ~30fps on desktop
 
     if (!personCanvasRef.current) personCanvasRef.current = document.createElement('canvas');
     if (!maskCanvasRef.current) maskCanvasRef.current = document.createElement('canvas');
@@ -345,8 +569,6 @@ export function CameraStudio({
       const video = videoRef.current;
       const outCanvas = previewCanvasRef.current;
       if (video && outCanvas && video.readyState >= 2 && video.videoWidth > 0) {
-        const w = 640;
-        const h = 480;
         if (outCanvas.width !== w || outCanvas.height !== h) {
           outCanvas.width = w;
           outCanvas.height = h;
@@ -355,13 +577,27 @@ export function CameraStudio({
         const fSpec = CAMERA_FACE_FILTERS.find((f) => f.id === faceFilterRef.current) ?? CAMERA_FACE_FILTERS[0];
         const activeScene = sceneIdRef.current;
         const sceneImg = activeScene !== 'none' ? sceneImgMapRef.current.get(activeScene) : null;
+        const activeProp = arPropRef.current;
 
-        // Compute object-fit cover draw dimensions for webcam video
         const vScale = Math.max(w / video.videoWidth, h / video.videoHeight);
         const vw = video.videoWidth * vScale;
         const vh = video.videoHeight * vScale;
         const vx = (w - vw) / 2;
         const vy = (h - vh) / 2;
+
+        // Helper: map normalized MediaPipe video landmark (0..1) into output canvas pixels (respecting cover crop & mirror!)
+        const mapLm = (nx: number, ny: number) => {
+          const rawX = vx + nx * vw;
+          const mappedX = mirroredRef.current ? w - rawX : rawX;
+          const mappedY = vy + ny * vh;
+          return { x: mappedX, y: mappedY };
+        };
+
+        const shouldRunAi = video.currentTime !== lastVideoTime && now - lastAiAt >= aiIntervalMs;
+        if (shouldRunAi) {
+          lastVideoTime = video.currentTime;
+          lastAiAt = now;
+        }
 
         const drawVideoFiltered = (targetCtx: CanvasRenderingContext2D) => {
           targetCtx.save();
@@ -374,14 +610,13 @@ export function CameraStudio({
           targetCtx.restore();
         };
 
+        // 1. Background Replacement (or normal video)
         if (sceneImg) {
-          // 1. Draw chosen virtual scene background full-bleed
           const sScale = Math.max(w / sceneImg.width, h / sceneImg.height);
           const sw = sceneImg.width * sScale;
           const sh = sceneImg.height * sScale;
           ctx.drawImage(sceneImg, (w - sw) / 2, (h - sh) / 2, sw, sh);
 
-          // 2. Real-time MediaPipe SelfieSegmenter cutout (or graceful oval portrait fallback)
           const seg = segmenterRef.current;
           const pCanvas = personCanvasRef.current!;
           if (pCanvas.width !== w || pCanvas.height !== h) {
@@ -392,9 +627,7 @@ export function CameraStudio({
           pCtx.clearRect(0, 0, w, h);
           drawVideoFiltered(pCtx);
 
-          let usedAiMask = false;
-          if (seg && video.currentTime !== lastVideoTime) {
-            lastVideoTime = video.currentTime;
+          if (seg && shouldRunAi) {
             try {
               const res = seg.segmentForVideo(video, now);
               const conf = res.confidenceMasks?.[0];
@@ -411,7 +644,6 @@ export function CameraStudio({
                 const imgData = mCtx.createImageData(mw, mh);
                 const out = imgData.data;
                 for (let i = 0; i < data.length; i++) {
-                  // Smooth feathered alpha around person edges!
                   const c = data[i];
                   const alpha = c <= 0.35 ? 0 : c >= 0.65 ? 255 : Math.round(((c - 0.35) / 0.3) * 255);
                   out[i * 4 + 3] = alpha;
@@ -419,25 +651,23 @@ export function CameraStudio({
                 mCtx.putImageData(imgData, 0, 0);
                 conf.close();
                 res.close();
-                usedAiMask = true;
               }
             } catch {
-              usedAiMask = false;
+              // keep previous mask smoothly
             }
           }
 
-          if (usedAiMask || (seg && maskCanvasRef.current && maskCanvasRef.current.width > 0)) {
+          if (seg && maskCanvasRef.current && maskCanvasRef.current.width > 0) {
             pCtx.save();
             pCtx.globalCompositeOperation = 'destination-in';
             if (mirroredRef.current) {
               pCtx.translate(w, 0);
               pCtx.scale(-1, 1);
             }
-            pCtx.drawImage(maskCanvasRef.current!, vx, vy, vw, vh);
+            pCtx.drawImage(maskCanvasRef.current, vx, vy, vw, vh);
             pCtx.restore();
             ctx.drawImage(pCanvas, 0, 0);
           } else {
-            // Soft portrait cutout fallback while model initializes or on non-WASM browsers
             pCtx.save();
             pCtx.globalCompositeOperation = 'destination-in';
             const rad = pCtx.createRadialGradient(w * 0.5, h * 0.58, w * 0.18, w * 0.5, h * 0.58, w * 0.42);
@@ -450,18 +680,87 @@ export function CameraStudio({
             ctx.drawImage(pCanvas, 0, 0);
           }
         } else {
-          // Normal full-frame webcam with selected Face Filter
           drawVideoFiltered(ctx);
         }
 
-        // Optional subtle Face Filter tint overlay
         if (fSpec.tint) {
           ctx.fillStyle = fSpec.tint;
           ctx.fillRect(0, 0, w, h);
         }
 
-        // Live Cute AR Props overlay (baked into captured photos too!)
-        drawCuteArProp(ctx, arPropRef.current, w, h, now);
+        // 2. Real-Time Face Landmark Tracking for AR Hats, Ears, Sunglasses & Blush!
+        if (activeProp !== 'none') {
+          const fl = faceLandmarkerRef.current;
+          if (fl && shouldRunAi) {
+            try {
+              const det = fl.detectForVideo(video, now);
+              const lms = det.faceLandmarks?.[0];
+              if (lms && lms.length > 454) {
+                const forehead = mapLm(lms[10].x, lms[10].y);
+                const leftTemple = mapLm(lms[234].x, lms[234].y);
+                const rightTemple = mapLm(lms[454].x, lms[454].y);
+                const leftEye = mapLm(lms[33].x, lms[33].y);
+                const rightEye = mapLm(lms[263].x, lms[263].y);
+                const leftCheek = mapLm(lms[50].x, lms[50].y);
+                const rightCheek = mapLm(lms[280].x, lms[280].y);
+
+                // Ensure left/right ordering is consistent regardless of mirroring
+                const pL = leftTemple.x <= rightTemple.x ? leftTemple : rightTemple;
+                const pR = leftTemple.x <= rightTemple.x ? rightTemple : leftTemple;
+                const headWidth = Math.max(60, Math.hypot(pR.x - pL.x, pR.y - pL.y) * 1.18);
+                const roll = Math.atan2(pR.y - pL.y, pR.x - pL.x);
+
+                const target: TrackedFaceBox = {
+                  foreheadX: forehead.x,
+                  foreheadY: forehead.y - headWidth * 0.08,
+                  eyeCenterX: (leftEye.x + rightEye.x) / 2,
+                  eyeCenterY: (leftEye.y + rightEye.y) / 2,
+                  leftCheekX: leftCheek.x,
+                  leftCheekY: leftCheek.y,
+                  rightCheekX: rightCheek.x,
+                  rightCheekY: rightCheek.y,
+                  headWidth,
+                  roll,
+                };
+
+                if (!smoothFaceRef.current) {
+                  smoothFaceRef.current = target;
+                } else {
+                  const s = smoothFaceRef.current;
+                  const a = 0.42;
+                  smoothFaceRef.current = {
+                    foreheadX: s.foreheadX + (target.foreheadX - s.foreheadX) * a,
+                    foreheadY: s.foreheadY + (target.foreheadY - s.foreheadY) * a,
+                    eyeCenterX: s.eyeCenterX + (target.eyeCenterX - s.eyeCenterX) * a,
+                    eyeCenterY: s.eyeCenterY + (target.eyeCenterY - s.eyeCenterY) * a,
+                    leftCheekX: s.leftCheekX + (target.leftCheekX - s.leftCheekX) * a,
+                    leftCheekY: s.leftCheekY + (target.leftCheekY - s.leftCheekY) * a,
+                    rightCheekX: s.rightCheekX + (target.rightCheekX - s.rightCheekX) * a,
+                    rightCheekY: s.rightCheekY + (target.rightCheekY - s.rightCheekY) * a,
+                    headWidth: s.headWidth + (target.headWidth - s.headWidth) * a,
+                    roll: s.roll + (target.roll - s.roll) * a,
+                  };
+                }
+              }
+            } catch {
+              // keep last tracked position
+            }
+          }
+
+          const box: TrackedFaceBox = smoothFaceRef.current ?? {
+            foreheadX: w * 0.5,
+            foreheadY: h * 0.25,
+            eyeCenterX: w * 0.5,
+            eyeCenterY: h * 0.45,
+            leftCheekX: w * 0.36,
+            leftCheekY: h * 0.56,
+            rightCheekX: w * 0.64,
+            rightCheekY: h * 0.56,
+            headWidth: w * 0.36,
+            roll: 0,
+          };
+          drawFaceTrackedArProp(ctx, activeProp, box, now);
+        }
       }
 
       rafId = window.requestAnimationFrame(renderLoop);
@@ -471,13 +770,10 @@ export function CameraStudio({
     return () => window.cancelAnimationFrame(rafId);
   }, [cameraStatus]);
 
-  // Capture from the LIVE composited canvas (includes Virtual Background + Face Filter + AR Props!)
   const captureCurrentFrame = useCallback((maxWidth = 840, quality = 0.88): string | null => {
     const src = previewCanvasRef.current;
     if (!src || src.width === 0) return null;
-    if (src.width <= maxWidth) {
-      return src.toDataURL('image/jpeg', quality);
-    }
+    if (src.width <= maxWidth) return src.toDataURL('image/jpeg', quality);
     const ratio = src.height / src.width;
     const tmp = document.createElement('canvas');
     tmp.width = maxWidth;
@@ -486,7 +782,6 @@ export function CameraStudio({
     return tmp.toDataURL('image/jpeg', quality);
   }, []);
 
-  // Couple & Group Mode: Stream live composited thumbnails (~1.2fps) so partners see your background & filter too!
   useEffect(() => {
     if (!isMultiplayer || cameraStatus !== 'ready' || !onRoomPreviewFrame) return;
     const sendThumb = () => {
@@ -506,7 +801,7 @@ export function CameraStudio({
     }
   }, [flashEnabled]);
 
-  // Couple & Group Mode: Synchronized Server Countdown
+  // Multiplayer synchronized countdown
   useEffect(() => {
     if (!isMultiplayer || !room || room.status !== 'countdown' || !room.countdownEndsAt) return;
     if (lastTriggeredCountdownRef.current === room.countdownEndsAt) return;
@@ -548,7 +843,6 @@ export function CameraStudio({
     };
   }, [isMultiplayer, room, triggerFlashAndShutter, captureCurrentFrame, onRoomSubmitShot]);
 
-  // Solo Mode: Countdown & capture
   const runSoloShot = useCallback(
     async (slotIdx: number) => {
       if (cameraStatus !== 'ready') return;
@@ -612,14 +906,15 @@ export function CameraStudio({
     : [];
   const promptPool = isMultiplayer ? POSE_PROMPTS.together : POSE_PROMPTS.solo;
   const activePrompt = promptPool[poseIdx % promptPool.length];
+  const currentPreviewLyric =
+    songLyricLines[isMultiplayer ? room?.currentShotIndex ?? 0 : activeSlot] ?? songLyricLines[0] ?? '';
 
   return (
     <div className="space-y-4">
-      {/* Hidden source video element feeding the real-time compositor canvas */}
       <video ref={videoRef} autoPlay playsInline muted className="hidden" />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT COLUMN: Live Viewfinder + Pose Prompt + Shot Slot Dots (Reference Screenshot 2!) */}
+        {/* LEFT: Live Viewfinder + Song Lyric Live Preview + Pose Prompt + Shot Slots */}
         <div className="lg:col-span-7 space-y-3">
           <motion.div
             initial={{ opacity: 0, scale: 0.97 }}
@@ -631,7 +926,6 @@ export function CameraStudio({
               className={`h-full w-full object-cover ${cameraStatus === 'ready' ? 'opacity-100' : 'opacity-0'}`}
             />
 
-            {/* Optional Silhouette Pose Guide Overlay */}
             {cameraStatus === 'ready' && showPoseGuide && (
               <svg
                 viewBox="0 0 400 300"
@@ -648,21 +942,29 @@ export function CameraStudio({
               </svg>
             )}
 
-            {/* User Name Pill Bottom-Left (Just like Screenshot 2!) */}
+            {/* User Badge + AI Status */}
             {cameraStatus === 'ready' && (
-              <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1.5">
-                <span className="rounded-full bg-[#C96B45] px-3 py-1 text-xs font-extrabold text-[#FFFDF9] shadow-md">
+              <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full bg-[#D94B7A] px-3 py-1 text-[11px] font-extrabold text-white shadow-md">
                   {currentUserName}
                 </span>
-                {segmenterLoading && (
-                  <span className="rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-bold text-[#F4C66A]">
-                    Memuat AI Background…
+                {aiLoadingLabel && (
+                  <span className="rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-bold text-[#F4C66A]">
+                    {aiLoadingLabel}
                   </span>
                 )}
               </div>
             )}
 
-            {/* Camera Off / Permission Gate */}
+            {/* Live Song Lyric Preview Pill at Bottom of Camera! */}
+            {cameraStatus === 'ready' && currentPreviewLyric && (
+              <div className="pointer-events-none absolute inset-x-4 bottom-3 flex justify-center">
+                <span className="-rotate-1 rounded-lg bg-[#FFFDF9]/95 px-3 py-1 text-[11px] font-mono font-bold text-[#1E1D1A] shadow-md max-w-[92%] truncate">
+                  🎵 {currentPreviewLyric}
+                </span>
+              </div>
+            )}
+
             {cameraStatus !== 'ready' && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#264A3D] via-[#1C382E] to-[#152821] text-[#FFF7E8]">
                 <div className="h-14 w-14 rounded-2xl bg-[#F4C66A]/18 border border-[#F4C66A]/45 flex items-center justify-center mb-3">
@@ -677,7 +979,7 @@ export function CameraStudio({
                 </h3>
                 <p className="mt-1.5 max-w-sm text-xs text-[#FFF7E8]/80 leading-relaxed">
                   {cameraError ??
-                    'Kamera hanya menyala setelah kamu izinkan dan otomatis mati saat sesi ditutup. Kamu bisa pasang virtual background & filter langsung!'}
+                    'Kamera hanya menyala setelah kamu izinkan. Coba Virtual Background AI & Face Filter yang otomatis mengikuti gerak wajahmu!'}
                 </p>
                 <button
                   type="button"
@@ -691,7 +993,6 @@ export function CameraStudio({
               </div>
             )}
 
-            {/* Animated Countdown 3-2-1 */}
             <AnimatePresence>
               {countdownNum !== null && (
                 <motion.div
@@ -712,7 +1013,6 @@ export function CameraStudio({
               )}
             </AnimatePresence>
 
-            {/* Camera Flash Burst */}
             <AnimatePresence>
               {flashActive && (
                 <motion.div
@@ -726,11 +1026,11 @@ export function CameraStudio({
             </AnimatePresence>
           </motion.div>
 
-          {/* Pose Idea Prompt ("TRY: half a heart each..." from Screenshot 2!) */}
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 px-4 py-2.5">
+          {/* Pose Idea Prompt */}
+          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-2.5">
             <div className="text-xs font-bold text-[#24231F] flex items-center gap-2 min-w-0">
               <span className="rounded-md bg-[#F5E9D6] px-1.5 py-0.5 text-[10px] font-black uppercase text-[#C96B45] shrink-0">
-                COBA POSE
+                TRY
               </span>
               <span className="truncate">{activePrompt}</span>
             </div>
@@ -744,7 +1044,7 @@ export function CameraStudio({
             </button>
           </div>
 
-          {/* Shot Progress Numbered Boxes (1, 2, 3, 4...) */}
+          {/* Shot Progress Numbered Slots */}
           <div className="flex flex-wrap items-center justify-center gap-2">
             {Array.from({ length: captureCount }, (_, idx) => {
               const soloItem = !isMultiplayer ? soloPhotos[idx] : null;
@@ -758,7 +1058,7 @@ export function CameraStudio({
                   onClick={() => !isMultiplayer && setActiveSlot(idx)}
                   className={`relative h-14 w-16 rounded-xl border-2 overflow-hidden flex items-center justify-center text-xs font-extrabold transition ${
                     isCur
-                      ? 'border-[#C96B45] bg-[#FFF7E8] text-[#C96B45] shadow-sm scale-105'
+                      ? 'border-[#D94B7A] bg-[#FFF7E8] text-[#D94B7A] shadow-sm scale-105'
                       : filled
                         ? 'border-[#264A3D]/40 bg-white'
                         : 'border-dashed border-[#24231F]/20 bg-[#FFFDF9] text-[#6A6357]'
@@ -782,29 +1082,34 @@ export function CameraStudio({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Background Scenes + Face Filter Tabs + Quick Studio Pill Row + Big CTA! */}
+        {/* RIGHT: Background / Face-Tracked AR Filters + Quick Toggles (incl. Song Lyrics!) + CTA */}
         <div className="lg:col-span-5 space-y-3">
-          {/* Background / Face Filter Segmented Tabs */}
           <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 space-y-3 shadow-xs">
             <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F5E9D6]/75 p-1">
               <button
                 type="button"
-                onClick={() => setStudioPanelTab('background')}
+                onClick={() => {
+                  setShowSongDrawer(false);
+                  setStudioPanelTab('background');
+                }}
                 className={`rounded-xl py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
-                  studioPanelTab === 'background'
+                  !showSongDrawer && studioPanelTab === 'background'
                     ? 'bg-white text-[#24231F] shadow-sm'
                     : 'text-[#6A6357] hover:text-[#24231F]'
                 }`}
               >
                 <ImageIcon className="h-3.5 w-3.5 text-[#C96B45]" />
                 Background
-                {sceneId !== 'none' && <span className="h-2 w-2 rounded-full bg-[#C96B45]" />}
+                {sceneId !== 'none' && <span className="h-2 w-2 rounded-full bg-[#D94B7A]" />}
               </button>
               <button
                 type="button"
-                onClick={() => setStudioPanelTab('filter')}
+                onClick={() => {
+                  setShowSongDrawer(false);
+                  setStudioPanelTab('filter');
+                }}
                 className={`rounded-xl py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
-                  studioPanelTab === 'filter'
+                  !showSongDrawer && studioPanelTab === 'filter'
                     ? 'bg-white text-[#24231F] shadow-sm'
                     : 'text-[#6A6357] hover:text-[#24231F]'
                 }`}
@@ -812,12 +1117,56 @@ export function CameraStudio({
                 <Sparkles className="h-3.5 w-3.5 text-[#264A3D]" />
                 Face Filter
                 {(faceFilterId !== 'natural' || arPropId !== 'none') && (
-                  <span className="h-2 w-2 rounded-full bg-[#264A3D]" />
+                  <span className="h-2 w-2 rounded-full bg-[#D94B7A]" />
                 )}
               </button>
             </div>
 
-            {studioPanelTab === 'background' ? (
+            {showSongDrawer ? (
+              /* SONG LYRICS PICKER (Puts real song lyric lines onto each photo frame!) */
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#C96B45]">
+                    🎵 LIRIK LAGU DI FOTO STRIP
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSongDrawer(false)}
+                    className="text-[11px] font-bold text-[#6A6357] underline"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {SONG_LYRIC_PACKS.map((pack) => {
+                    const active = selectedSongId === pack.id;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSongId(pack.id);
+                          onSongLyricLinesChange(pack.lines);
+                        }}
+                        className={`w-full text-left rounded-2xl border p-2.5 transition ${
+                          active
+                            ? 'border-[#D94B7A] bg-[#FDF2F8]'
+                            : 'border-[#24231F]/10 bg-[#FFF7E8]/60 hover:bg-[#FFF7E8]'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-[#24231F]">{pack.title}</div>
+                        <div className="text-[10px] font-semibold text-[#6A6357]">{pack.artist}</div>
+                        {pack.lines[0] && (
+                          <div className="text-[10px] font-mono text-[#9D174D] mt-0.5 truncate">
+                            “{pack.lines[0]}”
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : studioPanelTab === 'background' ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357]">
@@ -836,13 +1185,12 @@ export function CameraStudio({
                         type="button"
                         onClick={() => setSceneId(sc.id)}
                         className="flex flex-col items-center gap-1 group"
-                        title={sc.name}
                       >
                         <div
                           style={{ backgroundColor: sc.previewBg }}
                           className={`h-14 w-14 rounded-full overflow-hidden border-[2.5px] flex items-center justify-center transition ${
                             active
-                              ? 'border-[#24231F] ring-2 ring-[#C96B45] scale-105'
+                              ? 'border-[#24231F] ring-2 ring-[#D94B7A] scale-105'
                               : 'border-[#24231F]/15 group-hover:scale-105'
                           }`}
                         >
@@ -852,7 +1200,7 @@ export function CameraStudio({
                             <span className="text-base font-bold text-[#6A6357]">✕</span>
                           )}
                         </div>
-                        <span className="text-[10px] font-bold text-[#6A6357] truncate max-w-[62px]">{sc.name}</span>
+                        <span className="text-[10px] font-bold text-[#6A6357] truncate max-w-[64px]">{sc.name}</span>
                       </button>
                     );
                   })}
@@ -861,8 +1209,44 @@ export function CameraStudio({
             ) : (
               <div className="space-y-3">
                 <div>
-                  <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357] mb-1.5">
-                    WARNA &amp; BEAUTY FILTER
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357]">
+                      FACE FILTERS (IKUT GERAK WAJAH!)
+                    </span>
+                    <span className="text-[10px] font-bold text-[#D94B7A]">AI Tracking</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+                    {CAMERA_AR_PROPS.map((p) => {
+                      const active = arPropId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setArPropId(p.id)}
+                          className="flex flex-col items-center gap-1 group"
+                        >
+                          <div
+                            style={{ backgroundColor: p.accent }}
+                            className={`h-12 w-12 rounded-full border-2 flex items-center justify-center text-xl transition ${
+                              active
+                                ? 'border-[#24231F] ring-2 ring-[#D94B7A] scale-105'
+                                : 'border-[#24231F]/12 group-hover:scale-105'
+                            }`}
+                          >
+                            {p.emoji}
+                          </div>
+                          <span className="text-[9.5px] font-bold text-[#6A6357] truncate max-w-[58px]">
+                            {p.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#6A6357] mb-1.5">
+                    TONE &amp; BEAUTY FILTER
                   </div>
                   <div className="grid grid-cols-4 gap-1.5">
                     {CAMERA_FACE_FILTERS.map((f) => (
@@ -870,7 +1254,7 @@ export function CameraStudio({
                         key={f.id}
                         type="button"
                         onClick={() => setFaceFilterId(f.id)}
-                        className={`rounded-xl border py-1.5 px-1 text-[10.5px] font-extrabold transition ${
+                        className={`rounded-xl border py-1.5 px-1 text-[10px] font-extrabold transition ${
                           faceFilterId === f.id
                             ? 'bg-[#C96B45] text-white border-[#C96B45]'
                             : 'bg-[#FFF7E8] text-[#24231F] border-[#24231F]/10'
@@ -881,38 +1265,15 @@ export function CameraStudio({
                     ))}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6A6357] mb-1.5">
-                    AKSESORIS LUCU LIVE (AR)
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {CAMERA_AR_PROPS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setArPropId(p.id)}
-                        className={`rounded-xl border py-1.5 px-2 text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition ${
-                          arPropId === p.id
-                            ? 'bg-[#264A3D] text-[#F4C66A] border-[#264A3D]'
-                            : 'bg-[#FFF7E8] text-[#24231F] border-[#24231F]/10'
-                        }`}
-                      >
-                        <span>{p.emoji}</span>
-                        <span className="truncate">{p.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
             )}
 
-            {/* Compact Studio Quick-Toggle Pill Row (3s, 1 by 1, Guide, Flash, Flip, Sound) */}
+            {/* Quick Studio Toggle Row: 3s, 1 by 1, Guide, Flash, Flip, Song! (Screenshot 2!) */}
             <div className="grid grid-cols-6 gap-1.5 pt-2 border-t border-[#24231F]/8">
               <button
                 type="button"
                 onClick={() => setTimerSec((t) => (t === 3 ? 5 : 3))}
-                className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-[#24231F]/12 bg-[#FFF7E8] hover:bg-[#F5E9D6] py-2 text-[10px] font-extrabold text-[#24231F]"
-                title="Durasi countdown"
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-[#24231F]/12 bg-[#FFF7E8] py-2 text-[10px] font-extrabold text-[#24231F]"
               >
                 <Timer className="h-3.5 w-3.5" />
                 <span>{timerSec}s</span>
@@ -924,10 +1285,9 @@ export function CameraStudio({
                   onClick={() => setShootMode((m) => (m === 'one-by-one' ? 'auto' : 'one-by-one'))}
                   className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border py-2 text-[10px] font-extrabold ${
                     shootMode === 'one-by-one'
-                      ? 'border-[#C96B45] bg-[#FCEEEF] text-[#C96B45]'
+                      ? 'border-[#D94B7A] bg-[#FDF2F8] text-[#D94B7A]'
                       : 'border-[#264A3D] bg-[#E9F2EC] text-[#264A3D]'
                   }`}
-                  title="Mode ambil 1 per 1 atau otomatis"
                 >
                   <Hand className="h-3.5 w-3.5" />
                   <span>{shootMode === 'one-by-one' ? '1 by 1' : 'Auto'}</span>
@@ -937,10 +1297,9 @@ export function CameraStudio({
                   type="button"
                   onClick={() => startCamera(facingMode === 'user' ? 'environment' : 'user')}
                   className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-[#24231F]/12 bg-[#FFF7E8] py-2 text-[10px] font-extrabold text-[#24231F]"
-                  title="Ganti kamera depan/belakang"
                 >
                   <SwitchCamera className="h-3.5 w-3.5" />
-                  <span>Kamera</span>
+                  <span>Cam</span>
                 </button>
               )}
 
@@ -952,7 +1311,6 @@ export function CameraStudio({
                     ? 'border-[#264A3D] bg-[#E9F2EC] text-[#264A3D]'
                     : 'border-[#24231F]/12 bg-[#FFF7E8] text-[#6A6357]'
                 }`}
-                title="Panduan posisi wajah"
               >
                 <PersonStanding className="h-3.5 w-3.5" />
                 <span>Guide</span>
@@ -966,7 +1324,6 @@ export function CameraStudio({
                     ? 'border-[#F4C66A] bg-[#FFF2CC] text-[#24231F]'
                     : 'border-[#24231F]/12 bg-[#FFF7E8] text-[#6A6357]'
                 }`}
-                title="Efek flash kamera"
               >
                 {flashEnabled ? <Zap className="h-3.5 w-3.5" /> : <ZapOff className="h-3.5 w-3.5" />}
                 <span>Flash</span>
@@ -980,7 +1337,6 @@ export function CameraStudio({
                     ? 'border-[#264A3D]/35 bg-[#E9F2EC] text-[#264A3D]'
                     : 'border-[#24231F]/12 bg-[#FFF7E8] text-[#6A6357]'
                 }`}
-                title="Flip / mirror kamera"
               >
                 <FlipHorizontal2 className="h-3.5 w-3.5" />
                 <span>Flip</span>
@@ -988,64 +1344,77 @@ export function CameraStudio({
 
               <button
                 type="button"
-                onClick={() => {
-                  const next = !muted;
-                  setMuted(next);
-                  photoboothAudio.setMuted(next);
-                }}
-                className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-[#24231F]/12 bg-[#FFF7E8] py-2 text-[10px] font-extrabold text-[#24231F]"
-                title="Suara shutter"
+                onClick={() => setShowSongDrawer((s) => !s)}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border py-2 text-[10px] font-extrabold ${
+                  songLyricLines.length > 0 || showSongDrawer
+                    ? 'border-[#D94B7A] bg-[#FDF2F8] text-[#D94B7A]'
+                    : 'border-[#24231F]/12 bg-[#FFF7E8] text-[#24231F]'
+                }`}
+                title="Tambah potongan lirik lagu ke foto"
               >
-                {muted ? <VolumeX className="h-3.5 w-3.5 text-[#C96B45]" /> : <Volume2 className="h-3.5 w-3.5" />}
-                <span>Sound</span>
+                <Music className="h-3.5 w-3.5" />
+                <span>Song</span>
               </button>
             </div>
 
-            {/* Extra Camera Utility Row (4/6 foto + Switch Front/Rear + Turn Off) */}
+            {/* Extra Camera Utility Row: Pose Count + Front/Rear Switch + Shutter Sound + Camera Off */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               {!isMultiplayer && onCaptureCountChange ? (
                 <div className="inline-flex rounded-full bg-[#FFF7E8] border border-[#24231F]/10 p-0.5 font-bold">
-                  {([4, 6] as const).map((cnt) => (
+                  {([1, 2, 4, 6] as const).map((cnt) => (
                     <button
                       key={cnt}
                       type="button"
                       disabled={autoRunning}
                       onClick={() => onCaptureCountChange(cnt)}
-                      className={`rounded-full px-2.5 py-0.5 transition ${
+                      className={`rounded-full px-2 py-0.5 transition ${
                         captureCount === cnt ? 'bg-[#264A3D] text-[#FFFDF9]' : 'text-[#6A6357]'
                       }`}
                     >
-                      {cnt} Pose
+                      {cnt}×
                     </button>
                   ))}
                 </div>
               ) : (
                 <span className="font-bold text-[#6A6357]">
-                  {roomShotIndicesDone.length}/{room?.captureCount ?? captureCount} pose tersimpan
+                  {roomShotIndicesDone.length}/{room?.captureCount ?? captureCount} pose
                 </span>
               )}
 
-              {cameraStatus === 'ready' && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => startCamera(facingMode === 'user' ? 'environment' : 'user')}
-                    className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1 font-bold text-[#24231F] inline-flex items-center gap-1"
-                  >
-                    <SwitchCamera className="h-3 w-3" /> {facingMode === 'user' ? 'Belakang' : 'Depan'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    className="rounded-full bg-[#FCEEEF] px-2.5 py-1 font-bold text-[#C96B45] inline-flex items-center gap-1"
-                  >
-                    <CameraOff className="h-3 w-3" /> Off
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !muted;
+                    setMuted(next);
+                    photoboothAudio.setMuted(next);
+                  }}
+                  className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 p-1.5 text-[#24231F]"
+                  title={muted ? 'Nyalakan suara shutter' : 'Bisukan shutter'}
+                >
+                  {muted ? <VolumeX className="h-3 w-3 text-[#C96B45]" /> : <Volume2 className="h-3 w-3" />}
+                </button>
+                {cameraStatus === 'ready' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startCamera(facingMode === 'user' ? 'environment' : 'user')}
+                      className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1 font-bold text-[#24231F] inline-flex items-center gap-1"
+                    >
+                      <SwitchCamera className="h-3 w-3" /> {facingMode === 'user' ? 'Belakang' : 'Depan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="rounded-full bg-[#FCEEEF] px-2.5 py-1 font-bold text-[#C96B45] inline-flex items-center gap-1"
+                    >
+                      <CameraOff className="h-3 w-3" /> Off
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
-            {/* BIG VIBRANT PRIMARY CTA ("I'm ready" / "Jepret Pose #X") */}
             {!isMultiplayer || isHost ? (
               <button
                 type="button"
@@ -1069,7 +1438,6 @@ export function CameraStudio({
               </div>
             )}
 
-            {/* Next Step Button: Pick / Decorate */}
             {!isMultiplayer && filledSoloPhotos.length > 0 && (
               <div className="flex items-center gap-2">
                 <button
@@ -1117,7 +1485,6 @@ export function CameraStudio({
             )}
           </div>
 
-          {/* Partner Live Camera Grid in Couple / Group Mode */}
           {isMultiplayer && room && (
             <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">

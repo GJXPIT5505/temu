@@ -11,7 +11,7 @@ export type PhotoboothRoomStatus =
 
 export type CameraStatus = 'off' | 'requesting' | 'ready' | 'capturing' | 'error';
 
-export type StripLayoutId = '1x4' | '2x2' | '1x6' | '2x3' | 'custom';
+export type StripLayoutId = '1x4' | '2x2' | '1x2' | '1x1' | '1x6' | '2x3' | 'custom';
 
 export type PhotoboothTemplateId =
   | 'classic'
@@ -48,7 +48,20 @@ export type CameraFaceFilterId =
   | 'dreamy-pink'
   | 'retro-90s';
 
-export type CameraArPropId = 'none' | 'cat-ears' | 'bunny-ears' | 'heart-crown' | 'sparkle-aura' | 'blush-cute';
+export type CameraArPropId =
+  | 'none'
+  | 'santa-hat'
+  | 'elf-hat'
+  | 'reindeer'
+  | 'pink-beanie'
+  | 'flower-crown'
+  | 'dog-ears'
+  | 'cat-ears'
+  | 'bunny-ears'
+  | 'bear-ears'
+  | 'heart-crown'
+  | 'sunglasses'
+  | 'blush-cute';
 
 export interface CameraSceneSpec {
   id: CameraSceneId;
@@ -78,13 +91,102 @@ export const CAMERA_FACE_FILTERS: { id: CameraFaceFilterId; label: string; css: 
   { id: 'retro-90s', label: 'Retro 90s', css: 'sepia(36%) contrast(106%) saturate(90%)' },
 ];
 
-export const CAMERA_AR_PROPS: { id: CameraArPropId; label: string; emoji: string }[] = [
-  { id: 'none', label: 'Polos', emoji: '✨' },
-  { id: 'cat-ears', label: 'Kucing', emoji: '🐱' },
-  { id: 'bunny-ears', label: 'Kelinci', emoji: '🐰' },
-  { id: 'heart-crown', label: 'Mahkota Hati', emoji: '💖' },
-  { id: 'sparkle-aura', label: 'Kilau', emoji: '🌟' },
-  { id: 'blush-cute', label: 'Pipi Gemas', emoji: '🌸' },
+export const CAMERA_AR_PROPS: { id: CameraArPropId; label: string; emoji: string; accent: string }[] = [
+  { id: 'none', label: 'Polos', emoji: '✕', accent: '#E5E7EB' },
+  { id: 'santa-hat', label: 'Santa', emoji: '🎅', accent: '#FEE2E2' },
+  { id: 'elf-hat', label: 'Topi Elf', emoji: '🧝', accent: '#DCFCE7' },
+  { id: 'reindeer', label: 'Rusa', emoji: '🦌', accent: '#FEF3C7' },
+  { id: 'pink-beanie', label: 'Beanie', emoji: '🧶', accent: '#FCE7F3' },
+  { id: 'flower-crown', label: 'Bunga', emoji: '💐', accent: '#ECFCCB' },
+  { id: 'cat-ears', label: 'Kucing', emoji: '🐱', accent: '#FFE4E6' },
+  { id: 'bunny-ears', label: 'Kelinci', emoji: '🐰', accent: '#FCE7F3' },
+  { id: 'dog-ears', label: 'Puppy', emoji: '🐶', accent: '#FFEDD5' },
+  { id: 'bear-ears', label: 'Beruang', emoji: '🐻', accent: '#FDE68A' },
+  { id: 'heart-crown', label: 'Hati', emoji: '💖', accent: '#FBCFE8' },
+  { id: 'sunglasses', label: 'Shades', emoji: '😎', accent: '#DBEAFE' },
+  { id: 'blush-cute', label: 'Pipi Gemas', emoji: '🌸', accent: '#FDF2F8' },
+];
+
+export interface SongLyricPack {
+  id: string;
+  title: string;
+  artist: string;
+  lines: string[];
+}
+
+export const SONG_LYRIC_PACKS: SongLyricPack[] = [
+  {
+    id: 'none',
+    title: 'Tanpa Lirik',
+    artist: 'Polos tanpa teks lagu',
+    lines: [],
+  },
+  {
+    id: 'ldr-senja',
+    title: 'Jauh di Mata, Dekat di Hati',
+    artist: 'Vibe LDR Nusantara',
+    lines: [
+      'Jarak cuma angka di peta,',
+      'tapi senyummu selalu paling dekat.',
+      'Di layar yang sama kita bertemu,',
+      'menyimpan rindu jadi kenangan.',
+    ],
+  },
+  {
+    id: 'bestie-seru',
+    title: 'Cerita Kita Malam Ini',
+    artist: 'Tongkrongan Bestie',
+    lines: [
+      'Tertawa lepas tanpa lupa waktu,',
+      'karena terbaik selalu bersama kalian.',
+      'Beda kota tak pernah jadi alasan,',
+      'core memory unlocked selamanya!',
+    ],
+  },
+  {
+    id: 'auld-lang',
+    title: 'Auld Lang Syne',
+    artist: 'Classic Holiday',
+    lines: [
+      'Should auld acquaintance be forgot,',
+      'And never brought to mind?',
+      'We’ll take a cup of kindness yet,',
+      'For the sake of auld lang syne.',
+    ],
+  },
+  {
+    id: 'sweet-romance',
+    title: 'Always With You',
+    artist: 'Couple Aesthetic',
+    lines: [
+      'In every quiet moment we share,',
+      'you make the ordinary feel magical.',
+      'Half a heart on each side of the screen,',
+      'whole whenever we are together.',
+    ],
+  },
+  {
+    id: 'birthday-vibe',
+    title: 'Make a Wish Today',
+    artist: 'Birthday Special',
+    lines: [
+      'Another year brighter and happier,',
+      'may all your sweetest wishes come true!',
+      'Cheers to laughter, cake & good vibes,',
+      'Happy Birthday, stay iconic always!',
+    ],
+  },
+];
+
+export const QUICK_TEXT_CHIPS: string[] = [
+  'us vs. the distance',
+  "POV: it's a video call",
+  'certified couple',
+  'no thoughts, just you',
+  'when the wifi drops',
+  'the group chat, irl',
+  'core memory unlocked',
+  'bestie selamanya ✨',
 ];
 
 export const POSE_PROMPTS: { solo: string[]; together: string[] } = {
@@ -366,13 +468,15 @@ export const STRIP_LAYOUTS: {
   desc: string;
   cols: number;
   rows: number;
-  maxPhotos: number;
+  maxPhotos: 1 | 2 | 4 | 6;
 }[] = [
-  { id: '1x4', label: '1×4 Strip', desc: 'Strip vertikal klasik 4 foto', cols: 1, rows: 4, maxPhotos: 4 },
-  { id: '2x2', label: '2×2 Grid', desc: 'Kotak simetris 4 foto', cols: 2, rows: 2, maxPhotos: 4 },
-  { id: '1x6', label: '1×6 Long', desc: 'Strip panjang 6 pose', cols: 1, rows: 6, maxPhotos: 6 },
-  { id: '2x3', label: '2×3 Grid', desc: 'Grid poster 6 foto', cols: 2, rows: 3, maxPhotos: 6 },
-  { id: 'custom', label: 'Custom Hero', desc: '1 foto besar + 3 mini', cols: 3, rows: 2, maxPhotos: 4 },
+  { id: '1x4', label: '4 cut', desc: 'Strip vertikal klasik', cols: 1, rows: 4, maxPhotos: 4 },
+  { id: '2x2', label: '2 × 2', desc: '4 foto dalam 1 kartu', cols: 2, rows: 2, maxPhotos: 4 },
+  { id: '1x2', label: '2 cut', desc: '2 foto besar estetik', cols: 1, rows: 2, maxPhotos: 2 },
+  { id: '1x1', label: 'Polaroid', desc: '1 foto Polaroid ikonik', cols: 1, rows: 1, maxPhotos: 1 },
+  { id: '1x6', label: '6 cut', desc: 'Strip panjang 6 pose', cols: 1, rows: 6, maxPhotos: 6 },
+  { id: '2x3', label: '2 × 3', desc: 'Grid poster 6 foto', cols: 2, rows: 3, maxPhotos: 6 },
+  { id: 'custom', label: 'Hero 4', desc: '1 foto besar + 3 mini', cols: 3, rows: 2, maxPhotos: 4 },
 ];
 
 export const FILTER_PRESETS: { id: FilterPresetId; label: string }[] = [
@@ -495,6 +599,8 @@ export interface StickerOverlayItem {
   rotation: number; // degrees
 }
 
+export type OverlayFontFamily = 'bold' | 'serif' | 'typewriter';
+
 export interface TextOverlayItem {
   id: string;
   text: string;
@@ -503,6 +609,7 @@ export interface TextOverlayItem {
   color: string;
   size: number; // 16..64
   bold?: boolean;
+  fontFamily?: OverlayFontFamily;
 }
 
 export interface DoodleStroke {
@@ -519,6 +626,7 @@ export interface PhotoboothEditorState {
   customBgColor: string | null;
   framePadding: number; // 0.7..1.4 multiplier
   caption: string;
+  songLyricLines: string[];
   showDate: boolean;
   showLogo: boolean;
   stickers: StickerOverlayItem[];
@@ -557,7 +665,7 @@ export interface PhotoboothRoomState {
   status: PhotoboothRoomStatus;
   templateId: PhotoboothTemplateId;
   layoutId: StripLayoutId;
-  captureCount: 4 | 6;
+  captureCount: 1 | 2 | 4 | 6;
   currentShotIndex: number;
   countdownEndsAt: number | null;
   serverNow: number;
@@ -586,6 +694,7 @@ export function createDefaultEditorState(
     customBgColor: null,
     framePadding: 1,
     caption: tpl.footerText,
+    songLyricLines: [],
     showDate: true,
     showLogo: true,
     stickers: [],

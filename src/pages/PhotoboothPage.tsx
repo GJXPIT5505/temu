@@ -35,6 +35,7 @@ import {
   type PhotoboothRoomState,
   type PhotoboothTemplate,
   type PhotoboothTemplateId,
+  type StripLayoutId,
 } from '../../shared/photoboothTypes';
 import type { GameId } from '../../shared/types';
 import { useTemu } from '../context/TemuContext';
@@ -164,10 +165,12 @@ export function PhotoboothPage() {
   const [step, setStep] = useState<BoothStep>('landing');
   const [mode, setMode] = useState<PhotoboothMode>('solo');
   const [selectedTemplateId, setSelectedTemplateId] = useState<PhotoboothTemplateId>('classic');
-  const [captureCount, setCaptureCount] = useState<4 | 6>(4);
+  const [selectedLayoutId, setSelectedLayoutId] = useState<StripLayoutId>('1x4');
+  const [captureCount, setCaptureCount] = useState<1 | 2 | 4 | 6>(4);
+  const [songLyricLines, setSongLyricLines] = useState<string[]>([]);
 
   const [photos, setPhotos] = useState<CapturedPhotoItem[]>([]);
-  const [editorState, setEditorState] = useState<PhotoboothEditorState>(() => createDefaultEditorState('classic'));
+  const [editorState, setEditorState] = useState<PhotoboothEditorState>(() => createDefaultEditorState('classic', '1x4'));
 
   // Saved local strips gallery (private on user's device, never uploaded!)
   const [savedStrips, setSavedStrips] = useState<SavedStripEntry[]>(() => {
@@ -343,7 +346,10 @@ export function PhotoboothPage() {
     setRoom(null);
     setMode('solo');
     setPhotos([]);
-    setEditorState(createDefaultEditorState(selectedTemplateId));
+    setEditorState({
+      ...createDefaultEditorState(selectedTemplateId, selectedLayoutId),
+      songLyricLines,
+    });
     setStep('frame');
   };
 
@@ -356,6 +362,7 @@ export function PhotoboothPage() {
         user: currentUser,
         mode: targetMode,
         templateId: selectedTemplateId,
+        layoutId: selectedLayoutId,
         captureCount,
       },
       (res: { room?: PhotoboothRoomState; error?: string }) => {
@@ -673,14 +680,20 @@ export function PhotoboothPage() {
                 </select>
                 <select
                   value={room.captureCount}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const cnt = Number(e.target.value);
+                    const safeCnt: 1 | 2 | 4 | 6 = cnt === 1 || cnt === 2 || cnt === 6 ? cnt : 4;
+                    const lid: StripLayoutId = safeCnt === 1 ? '1x1' : safeCnt === 2 ? '1x2' : safeCnt === 6 ? '1x6' : room.layoutId;
                     getSocket().emit('pb:update-config', {
                       roomId: room.id,
-                      captureCount: Number(e.target.value) === 6 ? 6 : 4,
-                    })
-                  }
+                      captureCount: safeCnt,
+                      layoutId: lid,
+                    });
+                  }}
                   className="rounded-full bg-white/15 border border-white/25 px-2.5 py-1 text-[11px] font-bold text-[#FFF7E8]"
                 >
+                  <option value={1} className="text-[#24231F]">1 Pose (Polaroid)</option>
+                  <option value={2} className="text-[#24231F]">2 Pose (2 cut)</option>
                   <option value={4} className="text-[#24231F]">4 Pose</option>
                   <option value={6} className="text-[#24231F]">6 Pose</option>
                 </select>
@@ -967,31 +980,107 @@ export function PhotoboothPage() {
         </>
       )}
 
-      {/* ==================== STEP 1: FRAME ("Pick a booth" — Screenshot 3!) ==================== */}
+      {/* ==================== STEP 1: FRAME ("Pick a size" + "Pick a booth" — Screenshot 1 & 3!) ==================== */}
       {step === 'frame' && (
-        <div className="space-y-5">
-          <div className="text-center space-y-1">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#24231F]">Pick a Booth</h2>
-            <p className="text-xs sm:text-sm text-[#6A6357]">
-              Pilih gaya frame &amp; tema photobooth untuk sesi fotomu (bisa diganti lagi di step Style).
-            </p>
+        <div className="space-y-6">
+          {/* Pick a size (4 cut, 2x2, 2 cut, Polaroid — Screenshot 1!) */}
+          <div className="space-y-3">
+            <div className="text-center space-y-1">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#24231F]">Pick a Size</h2>
+              <p className="text-xs sm:text-sm text-[#6A6357]">
+                Pilih ukuran &amp; jumlah jepretan strip fotomu terlebih dahulu.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-4xl mx-auto">
+              {(
+                [
+                  { id: '1x4' as StripLayoutId, count: 4 as const, title: '4 cut', sub: 'strip klasik 4 pose' },
+                  { id: '2x2' as StripLayoutId, count: 4 as const, title: '2 × 2', sub: '4 foto dalam 1 kartu' },
+                  { id: '1x2' as StripLayoutId, count: 2 as const, title: '2 cut', sub: '2 foto besar' },
+                  { id: '1x1' as StripLayoutId, count: 1 as const, title: 'Polaroid', sub: '1 foto ikonik' },
+                ] as const
+              ).map((sz) => {
+                const active = selectedLayoutId === sz.id;
+                return (
+                  <button
+                    key={sz.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedLayoutId(sz.id);
+                      setCaptureCount(sz.count);
+                      setEditorState((prev) => ({ ...prev, layoutId: sz.id }));
+                    }}
+                    className={`rounded-3xl border-2 p-4 flex flex-col items-center justify-between gap-3 transition-all bg-white ${
+                      active
+                        ? 'border-[#D94B7A] bg-[#FDF2F8]/60 shadow-md -translate-y-0.5'
+                        : 'border-[#24231F]/10 hover:border-[#C96B45]/40'
+                    }`}
+                  >
+                    {/* Gradient Wireframe Diagram */}
+                    <div className="h-28 flex items-center justify-center w-full">
+                      {sz.id === '1x4' && (
+                        <div className="h-28 w-10 rounded-md p-1 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-4 gap-1">
+                          {[0, 1, 2, 3].map((i) => (
+                            <div key={i} className="bg-white rounded-[2px]" />
+                          ))}
+                        </div>
+                      )}
+                      {sz.id === '2x2' && (
+                        <div className="h-20 w-28 rounded-md p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-cols-2 grid-rows-2 gap-1">
+                          {[0, 1, 2, 3].map((i) => (
+                            <div key={i} className="bg-white rounded-[2px]" />
+                          ))}
+                        </div>
+                      )}
+                      {sz.id === '1x2' && (
+                        <div className="h-28 w-20 rounded-md p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-2 gap-1.5">
+                          <div className="bg-white rounded-[2px]" />
+                          <div className="bg-white rounded-[2px]" />
+                        </div>
+                      )}
+                      {sz.id === '1x1' && (
+                        <div className="h-28 w-24 rounded-md p-1.5 pb-5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] flex">
+                          <div className="flex-1 bg-white rounded-[2px]" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-center">
+                      <div className="text-sm font-extrabold text-[#24231F]">{sz.title}</div>
+                      <div className="text-[11px] font-medium text-[#6A6357]">{sz.sub}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
-            {PHOTOBOOTH_TEMPLATES.map((tpl) => (
-              <BoothTemplateCard
-                key={tpl.id}
-                tpl={tpl}
-                selected={selectedTemplateId === tpl.id}
-                onSelect={() => {
-                  setSelectedTemplateId(tpl.id);
-                  setEditorState(createDefaultEditorState(tpl.id));
-                }}
-              />
-            ))}
+          <div className="space-y-3">
+            <div className="text-center space-y-1">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-[#24231F]">Pick a Booth</h2>
+              <p className="text-xs text-[#6A6357]">
+                Pilih gaya frame &amp; tema photobooth (tetap bisa diganti lagi nanti di step Style).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {PHOTOBOOTH_TEMPLATES.map((tpl) => (
+                <BoothTemplateCard
+                  key={tpl.id}
+                  tpl={tpl}
+                  selected={selectedTemplateId === tpl.id}
+                  onSelect={() => {
+                    setSelectedTemplateId(tpl.id);
+                    setEditorState((prev) => ({
+                      ...createDefaultEditorState(tpl.id, selectedLayoutId),
+                      songLyricLines: prev.songLyricLines,
+                    }));
+                  }}
+                />
+              ))}
+            </div>
           </div>
 
-          <div className="flex justify-center pt-2">
+          <div className="flex justify-center pt-1">
             <button
               type="button"
               onClick={() => setStep('shoot')}
@@ -1003,12 +1092,21 @@ export function PhotoboothPage() {
         </div>
       )}
 
-      {/* ==================== STEP 2: SHOOT (Camera Studio + Scenes + Filters!) ==================== */}
+      {/* ==================== STEP 2: SHOOT (Camera Studio + AI Scenes + Face-Tracked AR + Song Lyrics!) ==================== */}
       {step === 'shoot' && (
         <CameraStudio
           mode={mode}
           captureCount={captureCount}
-          onCaptureCountChange={setCaptureCount}
+          onCaptureCountChange={(cnt) => {
+            setCaptureCount(cnt);
+            const lid: StripLayoutId = cnt === 1 ? '1x1' : cnt === 2 ? '1x2' : cnt === 6 ? '1x6' : selectedLayoutId === '2x2' ? '2x2' : '1x4';
+            setSelectedLayoutId(lid);
+          }}
+          songLyricLines={songLyricLines}
+          onSongLyricLinesChange={(lines) => {
+            setSongLyricLines(lines);
+            handleEditorStateChange({ ...editorState, songLyricLines: lines }, true);
+          }}
           currentUserId={currentUser.userId}
           currentUserName={currentUser.displayName}
           room={room}
@@ -1020,11 +1118,20 @@ export function PhotoboothPage() {
           onRoomProceedEditor={handleRoomProceedEditor}
           onSoloComplete={(captured) => {
             setPhotos(captured);
-            setEditorState((prev) => ({
-              ...createDefaultEditorState(selectedTemplateId, captured.length >= 6 ? '1x6' : prev.layoutId),
+            const resolvedLayout: StripLayoutId =
+              captured.length === 1
+                ? '1x1'
+                : captured.length === 2
+                  ? '1x2'
+                  : captured.length >= 6
+                    ? '1x6'
+                    : selectedLayoutId;
+            setEditorState({
+              ...createDefaultEditorState(selectedTemplateId, resolvedLayout),
+              songLyricLines,
               selectedPhotoIds: captured.map((c) => c.id),
-            }));
-            setStep('pick');
+            });
+            setStep(captured.length <= 1 ? 'style' : 'pick');
           }}
         />
       )}

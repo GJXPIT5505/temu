@@ -2004,11 +2004,14 @@ export class TemuHub extends DurableObject<Env> {
       if (!user?.userId) return reply({ error: 'Data pengguna diperlukan.' });
       const banMsg = this.getBanMessage(user.userId);
       if (banMsg) return reply({ error: banMsg });
+      const rawCount = Number(data.captureCount);
+      const safeCount: 1 | 2 | 4 | 6 =
+        rawCount === 1 || rawCount === 2 || rawCount === 6 ? rawCount : 4;
       const res = this.photoboothEngine.createRoom(user, {
         mode: data.mode as PhotoboothMode | undefined,
         templateId: data.templateId as PhotoboothTemplateId | undefined,
         layoutId: data.layoutId as StripLayoutId | undefined,
-        captureCount: data.captureCount === 6 ? 6 : 4,
+        captureCount: safeCount,
       });
       if (res.error || !res.room) return reply({ error: res.error });
       session.userId = user.userId;
@@ -2057,10 +2060,15 @@ export class TemuHub extends DurableObject<Env> {
     if (event === 'pb:update-config') {
       const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
       if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const rawCfgCount = Number(data.captureCount);
+      const safeCfgCount: 1 | 2 | 4 | 6 | undefined =
+        rawCfgCount === 1 || rawCfgCount === 2 || rawCfgCount === 4 || rawCfgCount === 6
+          ? rawCfgCount
+          : undefined;
       const res = this.photoboothEngine.updateConfig(roomId, session.userId, {
         templateId: data.templateId as PhotoboothTemplateId | undefined,
         layoutId: data.layoutId as StripLayoutId | undefined,
-        captureCount: data.captureCount === 6 ? 6 : data.captureCount === 4 ? 4 : undefined,
+        captureCount: safeCfgCount,
       });
       if (res.error || !res.room) return reply({ error: res.error });
       this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
