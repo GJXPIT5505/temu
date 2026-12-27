@@ -17,6 +17,11 @@ const ROUTE_SEO: Record<AppRoute, { title: string; description: string }> = {
     description:
       'Mainkan 30 game interaktif Indonesia langsung di browser: Impostor Nusantara, Gambar & Tebak, Tangkap Cilok, Balap Kelereng, Quiz Nusantara, dan lainnya.',
   },
+  photobooth: {
+    title: 'TemuKuy Photobooth — Foto Strip Solo, Couple & Group Online',
+    description:
+      'Capture Your Moments with TemuKuy! Ambil foto strip bareng teman, pasangan, atau grup secara realtime dengan 10 template original, photo editor, dan download HD.',
+  },
   rooms: {
     title: 'Voice Rooms & Open Mic Nusantara — TEMU',
     description:

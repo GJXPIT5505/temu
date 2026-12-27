@@ -20,7 +20,15 @@ import type {
   VoiceRoom,
 } from '../shared/types.ts';
 import { AuthoritativeGameEngine } from '../server/gameEngine.ts';
+import { PhotoboothRoomEngine } from '../server/photoboothEngine.ts';
 import { RateLimiter } from '../server/rateLimiter.ts';
+import type {
+  CameraStatus,
+  PhotoboothEditorState,
+  PhotoboothMode,
+  PhotoboothTemplateId,
+  StripLayoutId,
+} from '../shared/photoboothTypes.ts';
 
 export interface Env {
   TEMU_HUB: DurableObjectNamespace<TemuHub>;
@@ -168,6 +176,7 @@ interface ClientSession {
   lobbySubscribed: boolean;
   joinedRoomId: string | null;
   joinedGameSessionId: string | null;
+  joinedPhotoboothRoomId: string | null;
   activeGameId: string | null;
   lastSelfStateAt: number;
 }
@@ -179,6 +188,7 @@ export class TemuHub extends DurableObject<Env> {
   private pendingLeaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private rateLimiter = new RateLimiter();
   private gameEngine = new AuthoritativeGameEngine();
+  private photoboothEngine = new PhotoboothRoomEngine();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -756,6 +766,14 @@ export class TemuHub extends DurableObject<Env> {
     }
   }
 
+  private broadcastPhotoboothRoom(roomId: string, event: string, data: unknown, excludeWs?: WebSocket) {
+    for (const c of this.clients.values()) {
+      if (c.joinedPhotoboothRoomId === roomId && c.ws !== excludeWs) {
+        this.sendTo(c.ws, event, data);
+      }
+    }
+  }
+
   private sendGameSecrets(sessionId: string) {
     for (const c of this.clients.values()) {
       if (c.joinedGameSessionId === sessionId && c.userId) {
@@ -834,6 +852,7 @@ export class TemuHub extends DurableObject<Env> {
         lobbySubscribed: false,
         joinedRoomId: null,
         joinedGameSessionId: null,
+        joinedPhotoboothRoomId: null,
         activeGameId: null,
         lastSelfStateAt: 0,
       };
@@ -872,6 +891,11 @@ export class TemuHub extends DurableObject<Env> {
         if (session.joinedGameSessionId && session.userId) {
           const updated = this.gameEngine.disconnectPlayer(session.joinedGameSessionId, session.userId);
           if (updated) this.broadcastGameSession(session.joinedGameSessionId, 'game:state', updated);
+        }
+        if (session.joinedPhotoboothRoomId && session.userId) {
+          const pbId = session.joinedPhotoboothRoomId;
+          const updatedPb = this.photoboothEngine.disconnectParticipant(pbId, session.userId);
+          if (updatedPb) this.broadcastPhotoboothRoom(pbId, 'pb:state', updatedPb);
         }
         this.clients.delete(server);
         this.broadcastPresence();
@@ -1971,6 +1995,157 @@ export class TemuHub extends DurableObject<Env> {
         if (res.session) this.broadcastGameSession(sessionId, 'game:state', res.session);
         this.broadcastPresence();
       }
+      return;
+    }
+
+    // ---- TemuKuy Photobooth Realtime Rooms (Couple & Group Mode) ----
+    if (event === 'pb:create') {
+      const user = data.user as { userId: string; displayName: string; avatarSeed?: string; avatarColor?: string } | undefined;
+      if (!user?.userId) return reply({ error: 'Data pengguna diperlukan.' });
+      const banMsg = this.getBanMessage(user.userId);
+      if (banMsg) return reply({ error: banMsg });
+      const res = this.photoboothEngine.createRoom(user, {
+        mode: data.mode as PhotoboothMode | undefined,
+        templateId: data.templateId as PhotoboothTemplateId | undefined,
+        layoutId: data.layoutId as StripLayoutId | undefined,
+        captureCount: data.captureCount === 6 ? 6 : 4,
+      });
+      if (res.error || !res.room) return reply({ error: res.error });
+      session.userId = user.userId;
+      session.joinedPhotoboothRoomId = res.room.id;
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:join') {
+      const user = data.user as { userId: string; displayName: string; avatarSeed?: string; avatarColor?: string } | undefined;
+      const codeOrId = String(data.roomCode ?? data.roomId ?? '');
+      if (!codeOrId || !user?.userId) return reply({ error: 'Kode room Photobooth diperlukan.' });
+      const banMsg = this.getBanMessage(user.userId);
+      if (banMsg) return reply({ error: banMsg });
+      const res = this.photoboothEngine.joinRoom(codeOrId, user);
+      if (res.error || !res.room) return reply({ error: res.error });
+      session.userId = user.userId;
+      session.joinedPhotoboothRoomId = res.room.id;
+      this.broadcastPhotoboothRoom(res.room.id, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:camera-status') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.setCameraStatus(roomId, session.userId, data.status as CameraStatus);
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:preview') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return;
+      const res = this.photoboothEngine.updatePreviewFrame(roomId, session.userId, String(data.dataUrl ?? ''));
+      if (res.previewUrl) {
+        this.broadcastPhotoboothRoom(
+          roomId,
+          'pb:preview',
+          { userId: session.userId, dataUrl: res.previewUrl },
+          session.ws
+        );
+      }
+      return;
+    }
+
+    if (event === 'pb:update-config') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.updateConfig(roomId, session.userId, {
+        templateId: data.templateId as PhotoboothTemplateId | undefined,
+        layoutId: data.layoutId as StripLayoutId | undefined,
+        captureCount: data.captureCount === 6 ? 6 : data.captureCount === 4 ? 4 : undefined,
+      });
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:start-countdown') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.startSynchronizedCountdown(
+        roomId,
+        session.userId,
+        typeof data.shotIndex === 'number' ? data.shotIndex : undefined,
+        typeof data.countdownSec === 'number' ? data.countdownSec : 3
+      );
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:submit-shot') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.submitShot(
+        roomId,
+        session.userId,
+        Number(data.shotIndex ?? 0),
+        String(data.dataUrl ?? '')
+      );
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:proceed-editor') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.proceedToEditor(roomId, session.userId);
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:restart-capture') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.restartCapture(roomId, session.userId);
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:sync-editor') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.syncEditorState(
+        roomId,
+        session.userId,
+        (data.editorState ?? {}) as Partial<PhotoboothEditorState>
+      );
+      if (res.error || !res.room) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      return reply({ room: res.room });
+    }
+
+    if (event === 'pb:leave') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (roomId && session.userId) {
+        const res = this.photoboothEngine.leaveRoom(roomId, session.userId);
+        if (session.joinedPhotoboothRoomId === roomId) session.joinedPhotoboothRoomId = null;
+        if (res.room) this.broadcastPhotoboothRoom(roomId, 'pb:state', res.room);
+      }
+      return reply({ ok: true });
+    }
+
+    if (event === 'pb:close') {
+      const roomId = String(data.roomId ?? session.joinedPhotoboothRoomId ?? '');
+      if (!roomId || !session.userId) return reply({ error: 'Sesi room tidak aktif.' });
+      const res = this.photoboothEngine.closeRoom(roomId, session.userId);
+      if (!res.ok) return reply({ error: res.error });
+      this.broadcastPhotoboothRoom(roomId, 'pb:closed', { roomId, reason: 'Room Photobooth ditutup oleh Host.' });
+      for (const c of this.clients.values()) {
+        if (c.joinedPhotoboothRoomId === roomId) c.joinedPhotoboothRoomId = null;
+      }
+      return reply({ ok: true });
     }
   }
 }

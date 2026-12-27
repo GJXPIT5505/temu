@@ -13,6 +13,7 @@ import { updatePageSeo } from './lib/seo';
 // Lazy-load app routes so initial entry stays tiny & ultra-fast on mobile networks
 const HomeDashboard = lazy(() => import('./pages/HomeDashboard').then((m) => ({ default: m.HomeDashboard })));
 const GamesPage = lazy(() => import('./pages/GamesPage').then((m) => ({ default: m.GamesPage })));
+const PhotoboothPage = lazy(() => import('./pages/PhotoboothPage').then((m) => ({ default: m.PhotoboothPage })));
 const VoiceRoomsPage = lazy(() => import('./pages/VoiceRoomsPage').then((m) => ({ default: m.VoiceRoomsPage })));
 const ExplorePage = lazy(() => import('./pages/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
@@ -63,6 +64,7 @@ function TemuRouter() {
         <Suspense fallback={<PageLoader />}>
           {route === 'home' && <HomeDashboard />}
           {route === 'games' && <GamesPage />}
+          {route === 'photobooth' && <PhotoboothPage />}
           {route === 'rooms' && <VoiceRoomsPage />}
           {route === 'explore' && <ExplorePage />}
           {route === 'friends' && <FriendsPage />}

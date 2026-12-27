@@ -25,6 +25,7 @@ import type {
 } from '../shared/types.ts';
 import { RateLimiter } from './rateLimiter.ts';
 import { AuthoritativeGameEngine } from './gameEngine.ts';
+import { PhotoboothRoomEngine } from './photoboothEngine.ts';
 import { ModerationStore } from './moderationStore.ts';
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -94,8 +95,8 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       origin: CORS_ORIGINS,
       methods: ['GET', 'POST'],
     },
-    // High-concurrency tuning: cap payload size, avoid expensive per-message zlib CPU overhead
-    maxHttpBufferSize: 64 * 1024,
+    // High-concurrency tuning: allow 1MB for compressed Photobooth shots while avoiding per-message zlib CPU overhead
+    maxHttpBufferSize: 1024 * 1024,
     perMessageDeflate: false,
     pingInterval: 25_000,
     pingTimeout: 20_000,
@@ -103,12 +104,14 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
 
   const rateLimiter = new RateLimiter();
   const gameEngine = new AuthoritativeGameEngine();
+  const photoboothEngine = new PhotoboothRoomEngine();
   const moderationStore = new ModerationStore(options?.moderationFilePath);
 
   // Periodic garbage collection to keep RAM flat under heavy concurrent traffic
   const gcInterval = setInterval(() => {
     rateLimiter.prune(5 * 60_000);
     gameEngine.pruneIdleSessions(45 * 60_000);
+    photoboothEngine.pruneExpired();
   }, 60_000);
   gcInterval.unref();
 
@@ -988,6 +991,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     let joinedRoomId: string | null = null;
     let currentUserId: string | null = null;
     let joinedGameSessionId: string | null = null;
+    let joinedPhotoboothRoomId: string | null = null;
     let lastSelfStateAt = 0;
 
     socketPresence.set(socket.id, { inRoom: false, playing: false, gameId: null, userId: null });
@@ -1332,6 +1336,128 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       }
     });
 
+    // ===================== TEMUKUY PHOTOBOOTH REALTIME ROOMS =====================
+    socket.on('pb:create', ({ user, mode, templateId, layoutId, captureCount }, cb) => {
+      if (!user?.userId) return cb?.({ error: 'Data pengguna diperlukan.' });
+      const banMsg = getBanMessage(String(user.userId));
+      if (banMsg) return cb?.({ error: banMsg });
+      const res = photoboothEngine.createRoom(user, { mode, templateId, layoutId, captureCount });
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      currentUserId = user.userId;
+      socket.data.userId = user.userId;
+      joinedPhotoboothRoomId = res.room.id;
+      socket.join(`pb:${res.room.id}`);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:join', ({ roomCode, roomId, user }, cb) => {
+      const codeOrId = String(roomCode ?? roomId ?? '');
+      if (!codeOrId || !user?.userId) return cb?.({ error: 'Kode room Photobooth diperlukan.' });
+      const banMsg = getBanMessage(String(user.userId));
+      if (banMsg) return cb?.({ error: banMsg });
+      const res = photoboothEngine.joinRoom(codeOrId, user);
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      currentUserId = user.userId;
+      socket.data.userId = user.userId;
+      joinedPhotoboothRoomId = res.room.id;
+      socket.join(`pb:${res.room.id}`);
+      io.to(`pb:${res.room.id}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:camera-status', ({ roomId, status }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.setCameraStatus(rid, currentUserId, status);
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:preview', ({ roomId, dataUrl }) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return;
+      const res = photoboothEngine.updatePreviewFrame(rid, currentUserId, String(dataUrl ?? ''));
+      if (res.previewUrl) {
+        socket.to(`pb:${rid}`).emit('pb:preview', { userId: currentUserId, dataUrl: res.previewUrl });
+      }
+    });
+
+    socket.on('pb:update-config', ({ roomId, templateId, layoutId, captureCount }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.updateConfig(rid, currentUserId, { templateId, layoutId, captureCount });
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:start-countdown', ({ roomId, shotIndex, countdownSec }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.startSynchronizedCountdown(rid, currentUserId, shotIndex, countdownSec);
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:submit-shot', ({ roomId, shotIndex, dataUrl }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.submitShot(rid, currentUserId, Number(shotIndex ?? 0), String(dataUrl ?? ''));
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:proceed-editor', ({ roomId }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.proceedToEditor(rid, currentUserId);
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:restart-capture', ({ roomId }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.restartCapture(rid, currentUserId);
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:sync-editor', ({ roomId, editorState }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.syncEditorState(rid, currentUserId, editorState ?? {});
+      if (res.error || !res.room) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:state', res.room);
+      cb?.({ room: res.room });
+    });
+
+    socket.on('pb:leave', ({ roomId }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (rid && currentUserId) {
+        const res = photoboothEngine.leaveRoom(rid, currentUserId);
+        socket.leave(`pb:${rid}`);
+        if (joinedPhotoboothRoomId === rid) joinedPhotoboothRoomId = null;
+        if (res.room) io.to(`pb:${rid}`).emit('pb:state', res.room);
+      }
+      cb?.({ ok: true });
+    });
+
+    socket.on('pb:close', ({ roomId }, cb) => {
+      const rid = String(roomId ?? joinedPhotoboothRoomId ?? '');
+      if (!rid || !currentUserId) return cb?.({ error: 'Sesi room tidak aktif.' });
+      const res = photoboothEngine.closeRoom(rid, currentUserId);
+      if (!res.ok) return cb?.({ error: res.error });
+      io.to(`pb:${rid}`).emit('pb:closed', { roomId: rid, reason: 'Room Photobooth ditutup oleh Host.' });
+      joinedPhotoboothRoomId = null;
+      cb?.({ ok: true });
+    });
+
     socket.on('disconnect', () => {
       socketPresence.delete(socket.id);
       broadcastPresence();
@@ -1352,6 +1478,10 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
       if (joinedGameSessionId && currentUserId) {
         const updated = gameEngine.disconnectPlayer(joinedGameSessionId, currentUserId);
         if (updated) io.to(`game:${joinedGameSessionId}`).emit('game:state', updated);
+      }
+      if (joinedPhotoboothRoomId && currentUserId) {
+        const updatedPb = photoboothEngine.disconnectParticipant(joinedPhotoboothRoomId, currentUserId);
+        if (updatedPb) io.to(`pb:${joinedPhotoboothRoomId}`).emit('pb:state', updatedPb);
       }
     });
   });
@@ -1385,7 +1515,7 @@ export function createTemuServer(options?: { moderationFilePath?: string }) {
     broadcastPublicRooms();
   }
 
-  return { app, httpServer, io, gameEngine, rateLimiter, rooms, moderationStore };
+  return { app, httpServer, io, gameEngine, photoboothEngine, rateLimiter, rooms, moderationStore };
 }
 
 // Start server when run directly

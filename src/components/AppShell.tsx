@@ -1,13 +1,14 @@
 import React from 'react';
-import { Home, Gamepad2, Mic, Compass, Users, UserCircle2, ShieldCheck, Coffee } from 'lucide-react';
+import { Home, Gamepad2, Camera, Mic, Compass, Users, UserCircle2, ShieldCheck, Coffee } from 'lucide-react';
 import { useTemu, type AppRoute } from '../context/TemuContext';
 import { TemuAvatar, TemuLogo } from './Illustrations';
 import { formatCompactCount } from './OnlineUsersModal';
 
-const NAV_ITEMS: { id: AppRoute; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const NAV_ITEMS: { id: AppRoute; label: string; shortLabel?: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'games', label: 'Games', icon: Gamepad2 },
-  { id: 'rooms', label: 'Voice Rooms', icon: Mic },
+  { id: 'photobooth', label: 'Photobooth', shortLabel: 'Photo', icon: Camera },
+  { id: 'rooms', label: 'Voice Rooms', shortLabel: 'Voice', icon: Mic },
   { id: 'explore', label: 'Explore', icon: Compass },
   { id: 'friends', label: 'Friends', icon: Users },
   { id: 'profile', label: 'Profile', icon: UserCircle2 },
@@ -142,7 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="lg:hidden fixed bottom-2 inset-x-2.5 z-40 rounded-[26px] border border-[#D9B272]/40 temu-glass-3d px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[inset_0_2px_1px_rgba(255,255,255,0.95),0_12px_30px_-8px_rgba(42,28,12,0.32)]"
         aria-label="Navigasi bawah mobile"
       >
-        <div className="mx-auto max-w-xl grid grid-cols-6 gap-1">
+        <div className="mx-auto max-w-xl grid grid-cols-7 gap-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = route === item.id;
@@ -150,14 +151,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 key={item.id}
                 onClick={() => setRoute(item.id)}
-                className={`relative flex flex-col items-center justify-center rounded-2xl py-1.5 text-[10px] font-semibold transition-all ${
+                className={`relative flex flex-col items-center justify-center rounded-2xl py-1.5 text-[9.5px] font-semibold transition-all ${
                   active
                     ? 'bg-gradient-to-b from-[#336452] to-[#1D3A2F] text-[#FFFDF9] shadow-[0_3px_0_#13261F,inset_0_1px_1px_rgba(255,255,255,0.3)] -translate-y-0.5'
                     : 'text-[#6A6357]'
                 }`}
               >
                 <Icon className="h-4 w-4 mb-0.5" />
-                <span className="truncate max-w-full px-0.5">{item.label.split(' ')[0]}</span>
+                <span className="truncate max-w-full px-0.5">{item.shortLabel ?? item.label.split(' ')[0]}</span>
                 {item.id === 'friends' && pendingReqCount > 0 && (
                   <span className="absolute top-1 right-2 h-2 w-2 rounded-full bg-[#C96B45]" />
                 )}

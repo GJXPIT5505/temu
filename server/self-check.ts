@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AuthoritativeGameEngine } from './gameEngine.ts';
+import { PhotoboothRoomEngine } from './photoboothEngine.ts';
+import { PHOTOBOOTH_TEMPLATES } from '../shared/photoboothTypes.ts';
 import { RateLimiter } from './rateLimiter.ts';
 import { createTemuServer, isLiveKitConfigured } from './index.ts';
 import { pickFreshDeck } from '../src/games/gameUtils.ts';
@@ -302,6 +304,56 @@ async function runChecks() {
     350,
     'Home winner (2 goals + 150 win bonus) must score 350'
   );
+
+  // 3i. TemuKuy Photobooth (10 templates, Couple/Group rooms, sync countdown, shot security, collaborative editor)
+  assert.ok(PHOTOBOOTH_TEMPLATES.length >= 10, 'Photobooth must provide at least 10 original templates');
+  const pbEngine = new PhotoboothRoomEngine();
+  const coupleCreate = pbEngine.createRoom(
+    { userId: 'pb-u1', displayName: 'Ayu' },
+    { mode: 'couple', templateId: 'pink-romance', captureCount: 4 }
+  );
+  assert.ok(coupleCreate.room && coupleCreate.room.roomCode.length === 6, 'Couple room must generate 6-char room code');
+  const pbRoomId = coupleCreate.room!.id;
+  const pbCode = coupleCreate.room!.roomCode;
+
+  const coupleJoin = pbEngine.joinRoom(pbCode, { userId: 'pb-u2', displayName: 'Bima' });
+  assert.equal(coupleJoin.room?.participants.length, 2, 'Partner must join Couple room');
+  const coupleThird = pbEngine.joinRoom(pbCode, { userId: 'pb-u3', displayName: 'Candra' });
+  assert.ok(coupleThird.error, 'Couple room must reject a 3rd participant');
+
+  // Camera status + synchronized countdown (non-host rejected!)
+  assert.ok(pbEngine.setCameraStatus(pbRoomId, 'pb-u1', 'ready').room);
+  assert.ok(pbEngine.setCameraStatus(pbRoomId, 'pb-u2', 'ready').room);
+  assert.ok(pbEngine.startSynchronizedCountdown(pbRoomId, 'pb-u2').error, 'Non-host cannot start countdown');
+  const cdRes = pbEngine.startSynchronizedCountdown(pbRoomId, 'pb-u1', 0, 3);
+  assert.equal(cdRes.room?.status, 'countdown', 'Room must transition to synchronized countdown');
+  assert.ok((cdRes.room?.countdownEndsAt ?? 0) > Date.now(), 'Countdown timestamp must be in the future');
+
+  // Input validation on photo upload & collaborative editor sync
+  const badShot = pbEngine.submitShot(pbRoomId, 'pb-u1', 0, 'javascript:alert(1)');
+  assert.ok(badShot.error, 'Non-image shot payload must be rejected');
+  const fakeJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+  assert.ok(pbEngine.submitShot(pbRoomId, 'pb-u1', 0, fakeJpeg).room);
+  assert.ok(pbEngine.submitShot(pbRoomId, 'pb-u2', 0, fakeJpeg).room);
+  const proceedRes = pbEngine.proceedToEditor(pbRoomId, 'pb-u1');
+  assert.equal(proceedRes.room?.status, 'editing', 'Host can proceed to collaborative Photo Editor');
+  const nonMemberEdit = pbEngine.syncEditorState(pbRoomId, 'pb-u3', { caption: 'Hacker' });
+  assert.ok(nonMemberEdit.error, 'Non-member must not edit collaborative Photobooth session');
+  const partnerEdit = pbEngine.syncEditorState(pbRoomId, 'pb-u2', {
+    templateId: 'life4cuts',
+    caption: 'Kenangan Indah Kita',
+  });
+  assert.equal(partnerEdit.room?.editorState.templateId, 'life4cuts', 'Partner edit must sync cleanly');
+  assert.equal(partnerEdit.room?.editorState.revision, 1, 'Editor revision must increment');
+  assert.ok(pbEngine.closeRoom(pbRoomId, 'pb-u1').ok, 'Host closing room must succeed');
+  assert.equal(pbEngine.getRoom(pbRoomId), null, 'Closed room and ephemeral photos must be purged immediately');
+
+  // Group Mode supports 3+ participants
+  const grpCreate = pbEngine.createRoom({ userId: 'g1', displayName: 'Dina' }, { mode: 'group', captureCount: 4 });
+  assert.ok(grpCreate.room);
+  assert.ok(pbEngine.joinRoom(grpCreate.room!.roomCode, { userId: 'g2', displayName: 'Eko' }).room);
+  const grpThird = pbEngine.joinRoom(grpCreate.room!.roomCode, { userId: 'g3', displayName: 'Fara' });
+  assert.equal(grpThird.room?.participants.length, 3, 'Group mode must allow 3+ participants');
 
   // 4. Server HTTP check: private room access + honest LiveKit setup + Admin Moderation & Global Ban
   const tmpModerationFile = path.join(os.tmpdir(), `temu-mod-check-${Date.now()}.json`);

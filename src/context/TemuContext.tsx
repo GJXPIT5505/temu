@@ -39,7 +39,16 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { TemuVoiceClient, type VoiceConnectionState } from '../lib/voice';
 
-export type AppRoute = 'landing' | 'home' | 'games' | 'rooms' | 'explore' | 'friends' | 'profile' | 'admin';
+export type AppRoute =
+  | 'landing'
+  | 'home'
+  | 'games'
+  | 'photobooth'
+  | 'rooms'
+  | 'explore'
+  | 'friends'
+  | 'profile'
+  | 'admin';
 
 type PendingInviteLink =
   | { kind: 'voice'; code: string }
@@ -88,6 +97,9 @@ interface TemuContextValue {
   openGame: (gameId: GameId) => void;
   openGameWithCode: (gameId: GameId, code: string) => void;
   closeGame: () => void;
+  // Photobooth Invite Link Auto-Join
+  pendingPhotoboothCode: string | null;
+  clearPendingPhotoboothCode: () => void;
   // Auth & Profile
   showAuthModal: boolean;
   setShowAuthModal: (open: boolean) => void;
@@ -167,7 +179,35 @@ const STORAGE_KEY = 'temu_profile_v1';
 const LOCAL_PREFS_KEY = 'temu_local_social_prefs_v2';
 const PENDING_INVITE_KEY = 'temu_pending_invite_v1';
 const NAV_SESSION_KEY = 'temu_nav_session_v1';
-const VALID_ROUTES = new Set<AppRoute>(['landing', 'home', 'games', 'rooms', 'explore', 'friends', 'profile', 'admin']);
+const VALID_ROUTES = new Set<AppRoute>([
+  'landing',
+  'home',
+  'games',
+  'photobooth',
+  'rooms',
+  'explore',
+  'friends',
+  'profile',
+  'admin',
+]);
+
+function readInitialPhotoboothCode(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const pb = params.get('pb')?.trim();
+    return pb ? pb.toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPhotoboothPath(): boolean {
+  try {
+    return window.location.pathname.toLowerCase().startsWith('/photobooth') || Boolean(readInitialPhotoboothCode());
+  } catch {
+    return false;
+  }
+}
 
 interface SavedNavSession {
   route: AppRoute;
@@ -234,7 +274,8 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const initialNavRef = useRef<SavedNavSession | null>(readSavedNavSession());
-  const [route, setRoute] = useState<AppRoute>(() => {
+  const [route, setRouteState] = useState<AppRoute>(() => {
+    if (isPhotoboothPath()) return 'photobooth';
     const hasUser = (() => {
       try {
         return Boolean(localStorage.getItem(STORAGE_KEY));
@@ -246,6 +287,36 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
     if (saved && saved.route !== 'landing') return saved.route;
     return hasUser ? 'home' : 'landing';
   });
+
+  const setRoute = useCallback((next: AppRoute | ((prev: AppRoute) => AppRoute)) => {
+    setRouteState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      try {
+        if (resolved === 'photobooth') {
+          if (!window.location.pathname.startsWith('/photobooth')) {
+            window.history.pushState({ route: 'photobooth' }, '', '/photobooth');
+          }
+        } else if (window.location.pathname.startsWith('/photobooth')) {
+          window.history.pushState({ route: resolved }, '', '/');
+        }
+      } catch {
+        // ignore history errors in sandboxed iframes
+      }
+      return resolved;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname.toLowerCase().startsWith('/photobooth')) {
+        setRouteState('photobooth');
+      } else {
+        setRouteState((prev) => (prev === 'photobooth' ? 'home' : prev));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [authMode, setAuthMode] = useState<'supabase' | 'local'>(isSupabaseConfigured ? 'supabase' : 'local');
   const [serverOnline, setServerOnline] = useState(false);
   const [livekitConfigured, setLivekitConfigured] = useState(false);
@@ -283,6 +354,17 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
   const [pendingGameJoinCode, setPendingGameJoinCode] = useState<string | null>(
     () => initialNavRef.current?.activeGameSessionCode ?? null
   );
+  const [pendingPhotoboothCode, setPendingPhotoboothCode] = useState<string | null>(() => {
+    const code = readInitialPhotoboothCode();
+    if (code) {
+      try {
+        window.history.replaceState({}, '', '/photobooth');
+      } catch {
+        // ignore
+      }
+    }
+    return code;
+  });
   const [pendingInvite, setPendingInvite] = useState<PendingInviteLink | null>(() => readUrlInvite());
   const restoredRoomOnceRef = useRef(false);
 
@@ -1405,6 +1487,8 @@ export function TemuProvider({ children }: { children: React.ReactNode }) {
         openGame,
         openGameWithCode,
         closeGame,
+        pendingPhotoboothCode,
+        clearPendingPhotoboothCode: () => setPendingPhotoboothCode(null),
         showAuthModal,
         setShowAuthModal,
         registerAccount,

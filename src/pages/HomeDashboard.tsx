@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, Gamepad2, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart, Plus, Trash2, Check } from 'lucide-react';
+import { Mic, Gamepad2, Camera, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart, Plus, Trash2, Check } from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { useTemu } from '../context/TemuContext';
 import { TemuAvatar } from '../components/Illustrations';
@@ -107,6 +107,13 @@ export function HomeDashboard() {
             >
               <Gamepad2 className="h-4 w-4 text-[#264A3D]" />
               Lihat {GAMES_CATALOG.length} Games 3D
+            </button>
+            <button
+              onClick={() => setRoute('photobooth')}
+              className="temu-btn-forest rounded-full px-5 sm:px-6 py-2.5 text-xs font-bold inline-flex items-center gap-2"
+            >
+              <Camera className="h-4 w-4 text-[#F4C66A]" />
+              📸 Photobooth
             </button>
           </div>
         </div>
