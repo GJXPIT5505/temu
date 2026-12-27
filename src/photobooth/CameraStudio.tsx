@@ -910,16 +910,16 @@ export function CameraStudio({
     songLyricLines[isMultiplayer ? room?.currentShotIndex ?? 0 : activeSlot] ?? songLyricLines[0] ?? '';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5 sm:space-y-4">
       <video ref={videoRef} autoPlay playsInline muted className="hidden" />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT: Live Viewfinder + Song Lyric Live Preview + Pose Prompt + Shot Slots */}
-        <div className="lg:col-span-7 space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-start">
+        {/* LEFT: Live Viewfinder + Mobile Immediate Shutter Bar + Pose Prompt + Shot Slots */}
+        <div className="lg:col-span-7 space-y-2.5 sm:space-y-3">
           <motion.div
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="relative aspect-[4/3] w-full overflow-hidden rounded-[1.85rem] bg-[#1A1A18] border-[3px] border-[#D9B272]/70 shadow-[0_18px_40px_-14px_rgba(36,35,31,0.45)]"
+            className="relative aspect-[4/3] max-h-[42dvh] lg:max-h-none w-full overflow-hidden rounded-[1.4rem] sm:rounded-[1.85rem] bg-[#1A1A18] border-[2.5px] sm:border-[3px] border-[#D9B272]/70 shadow-[0_14px_34px_-14px_rgba(36,35,31,0.45)]"
           >
             <canvas
               ref={previewCanvasRef}
@@ -942,50 +942,84 @@ export function CameraStudio({
               </svg>
             )}
 
-            {/* User Badge + AI Status */}
+            {/* User Badge + AI Status (Top-Left) */}
             {cameraStatus === 'ready' && (
-              <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full bg-[#D94B7A] px-3 py-1 text-[11px] font-extrabold text-white shadow-md">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full bg-[#D94B7A] px-2.5 py-0.5 text-[10.5px] font-extrabold text-white shadow-md">
                   {currentUserName}
                 </span>
                 {aiLoadingLabel && (
-                  <span className="rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-bold text-[#F4C66A]">
+                  <span className="rounded-full bg-black/65 px-2 py-0.5 text-[9.5px] font-bold text-[#F4C66A]">
                     {aiLoadingLabel}
                   </span>
                 )}
               </div>
             )}
 
+            {/* Mobile-Only Floating Camera Quick Icons (Top-Right of viewfinder -> saves vertical space!) */}
+            {cameraStatus === 'ready' && (
+              <div className="lg:hidden absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => startCamera(facingMode === 'user' ? 'environment' : 'user')}
+                  className="h-8 w-8 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs"
+                  title="Ganti kamera depan / belakang"
+                >
+                  <SwitchCamera className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !muted;
+                    setMuted(next);
+                    photoboothAudio.setMuted(next);
+                  }}
+                  className="h-8 w-8 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs"
+                  title="Suara shutter"
+                >
+                  {muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="h-8 w-8 rounded-full bg-rose-600/80 text-white flex items-center justify-center backdrop-blur-xs"
+                  title="Matikan kamera"
+                >
+                  <CameraOff className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Live Song Lyric Preview Pill at Bottom of Camera! */}
             {cameraStatus === 'ready' && currentPreviewLyric && (
-              <div className="pointer-events-none absolute inset-x-4 bottom-3 flex justify-center">
-                <span className="-rotate-1 rounded-lg bg-[#FFFDF9]/95 px-3 py-1 text-[11px] font-mono font-bold text-[#1E1D1A] shadow-md max-w-[92%] truncate">
+              <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex justify-center">
+                <span className="-rotate-1 rounded-lg bg-[#FFFDF9]/95 px-2.5 py-0.5 text-[10.5px] font-mono font-bold text-[#1E1D1A] shadow-md max-w-[92%] truncate">
                   🎵 {currentPreviewLyric}
                 </span>
               </div>
             )}
 
             {cameraStatus !== 'ready' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#264A3D] via-[#1C382E] to-[#152821] text-[#FFF7E8]">
-                <div className="h-14 w-14 rounded-2xl bg-[#F4C66A]/18 border border-[#F4C66A]/45 flex items-center justify-center mb-3">
-                  <Camera className="h-7 w-7 text-[#F4C66A]" />
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-4 sm:p-6 text-center bg-gradient-to-br from-[#264A3D] via-[#1C382E] to-[#152821] text-[#FFF7E8]">
+                <div className="h-11 w-11 sm:h-14 sm:w-14 rounded-2xl bg-[#F4C66A]/18 border border-[#F4C66A]/45 flex items-center justify-center mb-2 sm:mb-3">
+                  <Camera className="h-6 w-6 sm:h-7 sm:w-7 text-[#F4C66A]" />
                 </div>
-                <h3 className="text-base sm:text-lg font-extrabold">
+                <h3 className="text-sm sm:text-lg font-extrabold">
                   {cameraStatus === 'requesting'
                     ? 'Meminta Izin Kamera…'
                     : cameraError
                       ? 'Kamera Belum Dapat Diakses'
                       : 'Aktifkan Kameramu'}
                 </h3>
-                <p className="mt-1.5 max-w-sm text-xs text-[#FFF7E8]/80 leading-relaxed">
+                <p className="mt-1 max-w-xs sm:max-w-sm text-[11px] sm:text-xs text-[#FFF7E8]/80 leading-relaxed">
                   {cameraError ??
-                    'Kamera hanya menyala setelah kamu izinkan. Coba Virtual Background AI & Face Filter yang otomatis mengikuti gerak wajahmu!'}
+                    'Kamera hanya menyala setelah kamu izinkan. Coba Virtual Background AI & Face Filter!'}
                 </p>
                 <button
                   type="button"
                   disabled={cameraStatus === 'requesting'}
                   onClick={() => startCamera(facingMode)}
-                  className="mt-4 temu-btn-primary rounded-full px-6 py-2.5 text-xs font-extrabold inline-flex items-center gap-2"
+                  className="mt-3 temu-btn-primary rounded-full px-5 py-2 text-xs font-extrabold inline-flex items-center gap-2"
                 >
                   <Camera className="h-4 w-4" />
                   {cameraStatus === 'requesting' ? 'Menghubungkan…' : 'Izinkan & Buka Kamera'}
@@ -1003,10 +1037,10 @@ export function CameraStudio({
                   transition={{ duration: 0.35 }}
                   className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/25 backdrop-blur-[1px]"
                 >
-                  <span className="font-bola-display text-7xl sm:text-8xl text-[#FFF7E8] drop-shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+                  <span className="font-bola-display text-6xl sm:text-8xl text-[#FFF7E8] drop-shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
                     {countdownNum}
                   </span>
-                  <span className="mt-2 rounded-full bg-[#24231F]/85 px-3.5 py-1 text-xs font-extrabold text-[#F4C66A]">
+                  <span className="mt-1.5 rounded-full bg-[#24231F]/85 px-3 py-0.5 text-[11px] font-extrabold text-[#F4C66A]">
                     {isMultiplayer ? 'Senyum bareng!' : 'Siap bergaya!'}
                   </span>
                 </motion.div>
@@ -1026,10 +1060,120 @@ export function CameraStudio({
             </AnimatePresence>
           </motion.div>
 
+          {/* MOBILE ZERO-SCROLL SHUTTER BAR (Directly beneath camera — tap to shoot immediately!) */}
+          <div className="lg:hidden flex items-center gap-2">
+            {!isMultiplayer || isHost ? (
+              <button
+                type="button"
+                disabled={cameraStatus !== 'ready' || autoRunning || countdownNum !== null}
+                onClick={handlePrimaryShootClick}
+                className="flex-1 rounded-full bg-gradient-to-r from-[#C96B45] via-[#D94B7A] to-[#C96B45] active:scale-[0.98] text-white py-3 px-4 text-xs font-black shadow-[0_8px_20px_-6px_rgba(217,75,122,0.55)] transition disabled:opacity-45"
+              >
+                {countdownNum !== null
+                  ? `Bersiap… ${countdownNum}`
+                  : isMultiplayer
+                    ? `📸 Foto #${(room?.currentShotIndex ?? 0) + 1} Bersama`
+                    : shootMode === 'auto'
+                      ? `📸 Auto ${captureCount} Foto (${timerSec}s)`
+                      : soloPhotos[activeSlot]
+                        ? `🔄 Retake #${activeSlot + 1}`
+                        : `📸 Jepret Pose #${activeSlot + 1}!`}
+              </button>
+            ) : (
+              <div className="flex-1 rounded-full bg-[#FFF7E8] border border-[#D9B272]/40 py-2.5 px-3 text-center text-[11px] font-bold text-[#264A3D]">
+                Menunggu Host jepret…
+              </div>
+            )}
+
+            {!isMultiplayer && filledSoloPhotos.length > 0 && (
+              <button
+                type="button"
+                disabled={autoRunning || countdownNum !== null}
+                onClick={() => {
+                  const chosen =
+                    selectedSlotIds.length > 0
+                      ? filledSoloPhotos.filter((p) => selectedSlotIds.includes(p.id))
+                      : filledSoloPhotos;
+                  stopCamera();
+                  onSoloComplete(chosen.length > 0 ? chosen : filledSoloPhotos);
+                }}
+                className="shrink-0 temu-btn-forest rounded-full py-3 px-4 text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                Lanjut ({filledSoloPhotos.length}) <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {isMultiplayer && isHost && roomShotIndicesDone.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  onRoomProceedEditor?.();
+                }}
+                className="shrink-0 temu-btn-forest rounded-full py-3 px-3.5 text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                Edit ({roomShotIndicesDone.length}) <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Compact Shot Slots + Pose Prompt */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
+              {Array.from({ length: captureCount }, (_, idx) => {
+                const soloItem = !isMultiplayer ? soloPhotos[idx] : null;
+                const roomSubs = isMultiplayer && room ? room.shots.filter((s) => s.shotIndex === idx) : [];
+                const filled = isMultiplayer ? roomSubs.length > 0 : Boolean(soloItem);
+                const isCur = isMultiplayer ? room?.currentShotIndex === idx : activeSlot === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => !isMultiplayer && setActiveSlot(idx)}
+                    className={`relative h-10 w-12 sm:h-14 sm:w-16 rounded-lg sm:rounded-xl border-2 overflow-hidden flex items-center justify-center text-[11px] sm:text-xs font-extrabold shrink-0 transition ${
+                      isCur
+                        ? 'border-[#D94B7A] bg-[#FFF7E8] text-[#D94B7A] shadow-sm'
+                        : filled
+                          ? 'border-[#264A3D]/40 bg-white'
+                          : 'border-dashed border-[#24231F]/20 bg-[#FFFDF9] text-[#6A6357]'
+                    }`}
+                  >
+                    {soloItem ? (
+                      <img src={soloItem.dataUrl} alt={`Pose ${idx + 1}`} className="h-full w-full object-cover" />
+                    ) : roomSubs[0] ? (
+                      <img src={roomSubs[0].dataUrl} alt={`Pose ${idx + 1}`} className="h-full w-full object-cover" />
+                    ) : (
+                      <span>{idx + 1}</span>
+                    )}
+                    {filled && (
+                      <span className="absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-[#264A3D] text-[#F4C66A] flex items-center justify-center">
+                        <Check className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!isMultiplayer && filledSoloPhotos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSoloPhotos(Array.from({ length: captureCount }, () => null));
+                  setSelectedSlotIds([]);
+                  setActiveSlot(0);
+                }}
+                className="lg:hidden shrink-0 rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-2.5 py-1.5 text-[10.5px] font-bold text-[#6A6357] inline-flex items-center gap-1"
+              >
+                <RefreshCw className="h-3 w-3" /> Reset
+              </button>
+            )}
+          </div>
+
           {/* Pose Idea Prompt */}
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-2.5">
-            <div className="text-xs font-bold text-[#24231F] flex items-center gap-2 min-w-0">
-              <span className="rounded-md bg-[#F5E9D6] px-1.5 py-0.5 text-[10px] font-black uppercase text-[#C96B45] shrink-0">
+          <div className="flex items-center justify-between gap-2 rounded-xl sm:rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 px-3 py-1.5 sm:py-2.5">
+            <div className="text-[11px] sm:text-xs font-bold text-[#24231F] flex items-center gap-1.5 min-w-0">
+              <span className="rounded-md bg-[#F5E9D6] px-1.5 py-0.5 text-[9.5px] font-black uppercase text-[#C96B45] shrink-0">
                 TRY
               </span>
               <span className="truncate">{activePrompt}</span>
@@ -1037,54 +1181,17 @@ export function CameraStudio({
             <button
               type="button"
               onClick={() => setPoseIdx((i) => i + 1)}
-              className="rounded-full p-1.5 hover:bg-[#FFF7E8] text-[#6A6357] shrink-0"
+              className="rounded-full p-1 hover:bg-[#FFF7E8] text-[#6A6357] shrink-0"
               title="Ide pose lain"
             >
               <Shuffle className="h-3.5 w-3.5" />
             </button>
           </div>
-
-          {/* Shot Progress Numbered Slots */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {Array.from({ length: captureCount }, (_, idx) => {
-              const soloItem = !isMultiplayer ? soloPhotos[idx] : null;
-              const roomSubs = isMultiplayer && room ? room.shots.filter((s) => s.shotIndex === idx) : [];
-              const filled = isMultiplayer ? roomSubs.length > 0 : Boolean(soloItem);
-              const isCur = isMultiplayer ? room?.currentShotIndex === idx : activeSlot === idx;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => !isMultiplayer && setActiveSlot(idx)}
-                  className={`relative h-14 w-16 rounded-xl border-2 overflow-hidden flex items-center justify-center text-xs font-extrabold transition ${
-                    isCur
-                      ? 'border-[#D94B7A] bg-[#FFF7E8] text-[#D94B7A] shadow-sm scale-105'
-                      : filled
-                        ? 'border-[#264A3D]/40 bg-white'
-                        : 'border-dashed border-[#24231F]/20 bg-[#FFFDF9] text-[#6A6357]'
-                  }`}
-                >
-                  {soloItem ? (
-                    <img src={soloItem.dataUrl} alt={`Pose ${idx + 1}`} className="h-full w-full object-cover" />
-                  ) : roomSubs[0] ? (
-                    <img src={roomSubs[0].dataUrl} alt={`Pose ${idx + 1}`} className="h-full w-full object-cover" />
-                  ) : (
-                    <span>{idx + 1}</span>
-                  )}
-                  {filled && (
-                    <span className="absolute bottom-0.5 right-0.5 h-4 w-4 rounded-full bg-[#264A3D] text-[#F4C66A] flex items-center justify-center">
-                      <Check className="h-2.5 w-2.5" />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
         </div>
 
-        {/* RIGHT: Background / Face-Tracked AR Filters + Quick Toggles (incl. Song Lyrics!) + CTA */}
-        <div className="lg:col-span-5 space-y-3">
-          <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 space-y-3 shadow-xs">
+        {/* RIGHT: Background / Face-Tracked AR Filters + Quick Toggles (Compact horizontal scroll on Mobile!) */}
+        <div className="lg:col-span-5 space-y-2.5 sm:space-y-3">
+          <div className="rounded-2xl sm:rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-3 sm:p-4 space-y-2.5 sm:space-y-3 shadow-xs">
             <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F5E9D6]/75 p-1">
               <button
                 type="button"
@@ -1176,7 +1283,7 @@ export function CameraStudio({
                     {PHOTOBOOTH_SCENES.find((s) => s.id === sceneId)?.name}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-2.5">
+                <div className="flex overflow-x-auto gap-2.5 pb-1 lg:grid lg:grid-cols-4 lg:overflow-visible">
                   {PHOTOBOOTH_SCENES.map((sc) => {
                     const active = sceneId === sc.id;
                     return (
@@ -1184,11 +1291,11 @@ export function CameraStudio({
                         key={sc.id}
                         type="button"
                         onClick={() => setSceneId(sc.id)}
-                        className="flex flex-col items-center gap-1 group"
+                        className="flex flex-col items-center gap-1 group shrink-0"
                       >
                         <div
                           style={{ backgroundColor: sc.previewBg }}
-                          className={`h-14 w-14 rounded-full overflow-hidden border-[2.5px] flex items-center justify-center transition ${
+                          className={`h-12 w-12 lg:h-14 lg:w-14 rounded-full overflow-hidden border-[2.5px] flex items-center justify-center transition ${
                             active
                               ? 'border-[#24231F] ring-2 ring-[#D94B7A] scale-105'
                               : 'border-[#24231F]/15 group-hover:scale-105'
@@ -1200,7 +1307,9 @@ export function CameraStudio({
                             <span className="text-base font-bold text-[#6A6357]">✕</span>
                           )}
                         </div>
-                        <span className="text-[10px] font-bold text-[#6A6357] truncate max-w-[64px]">{sc.name}</span>
+                        <span className="text-[9.5px] lg:text-[10px] font-bold text-[#6A6357] truncate max-w-[60px]">
+                          {sc.name}
+                        </span>
                       </button>
                     );
                   })}
@@ -1215,7 +1324,7 @@ export function CameraStudio({
                     </span>
                     <span className="text-[10px] font-bold text-[#D94B7A]">AI Tracking</span>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+                  <div className="flex overflow-x-auto gap-2 pb-1 lg:grid lg:grid-cols-4 lg:max-h-44 lg:overflow-y-auto lg:overflow-x-hidden pr-1">
                     {CAMERA_AR_PROPS.map((p) => {
                       const active = arPropId === p.id;
                       return (
@@ -1223,11 +1332,11 @@ export function CameraStudio({
                           key={p.id}
                           type="button"
                           onClick={() => setArPropId(p.id)}
-                          className="flex flex-col items-center gap-1 group"
+                          className="flex flex-col items-center gap-1 group shrink-0"
                         >
                           <div
                             style={{ backgroundColor: p.accent }}
-                            className={`h-12 w-12 rounded-full border-2 flex items-center justify-center text-xl transition ${
+                            className={`h-11 w-11 lg:h-12 lg:w-12 rounded-full border-2 flex items-center justify-center text-lg lg:text-xl transition ${
                               active
                                 ? 'border-[#24231F] ring-2 ring-[#D94B7A] scale-105'
                                 : 'border-[#24231F]/12 group-hover:scale-105'
@@ -1235,7 +1344,7 @@ export function CameraStudio({
                           >
                             {p.emoji}
                           </div>
-                          <span className="text-[9.5px] font-bold text-[#6A6357] truncate max-w-[58px]">
+                          <span className="text-[9.5px] font-bold text-[#6A6357] truncate max-w-[56px]">
                             {p.label}
                           </span>
                         </button>
@@ -1381,7 +1490,7 @@ export function CameraStudio({
                 </span>
               )}
 
-              <div className="flex items-center gap-1.5">
+              <div className="hidden lg:flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1415,74 +1524,77 @@ export function CameraStudio({
               </div>
             </div>
 
-            {!isMultiplayer || isHost ? (
-              <button
-                type="button"
-                disabled={cameraStatus !== 'ready' || autoRunning || countdownNum !== null}
-                onClick={handlePrimaryShootClick}
-                className="w-full rounded-full bg-gradient-to-r from-[#C96B45] via-[#D94B7A] to-[#C96B45] hover:brightness-105 text-white py-3.5 text-sm font-black shadow-[0_8px_22px_-6px_rgba(217,75,122,0.55)] active:translate-y-0.5 transition disabled:opacity-45"
-              >
-                {countdownNum !== null
-                  ? `Bersiap… ${countdownNum}`
-                  : isMultiplayer
-                    ? `📸 Ambil Pose #${(room?.currentShotIndex ?? 0) + 1} Bersama!`
-                    : shootMode === 'auto'
-                      ? `📸 Siap! Auto ${captureCount} Foto (${timerSec}s)`
-                      : soloPhotos[activeSlot]
-                        ? `🔄 Retake Pose #${activeSlot + 1}`
-                        : `📸 Jepret Pose #${activeSlot + 1}!`}
-              </button>
-            ) : (
-              <div className="rounded-2xl bg-[#FFF7E8] border border-[#D9B272]/40 p-3 text-center text-xs font-bold text-[#264A3D]">
-                Kamera kamu siap! Menunggu Host memulai hitung mundur bersama…
-              </div>
-            )}
-
-            {!isMultiplayer && filledSoloPhotos.length > 0 && (
-              <div className="flex items-center gap-2">
+            {/* Desktop Primary CTA & Next Buttons (Mobile uses the Zero-Scroll bar directly below camera!) */}
+            <div className="hidden lg:block space-y-2.5">
+              {!isMultiplayer || isHost ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSoloPhotos(Array.from({ length: captureCount }, () => null));
-                    setSelectedSlotIds([]);
-                    setActiveSlot(0);
-                  }}
-                  className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-3.5 py-2.5 text-xs font-bold text-[#6A6357] inline-flex items-center gap-1"
+                  disabled={cameraStatus !== 'ready' || autoRunning || countdownNum !== null}
+                  onClick={handlePrimaryShootClick}
+                  className="w-full rounded-full bg-gradient-to-r from-[#C96B45] via-[#D94B7A] to-[#C96B45] hover:brightness-105 text-white py-3.5 text-sm font-black shadow-[0_8px_22px_-6px_rgba(217,75,122,0.55)] active:translate-y-0.5 transition disabled:opacity-45"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> Reset
+                  {countdownNum !== null
+                    ? `Bersiap… ${countdownNum}`
+                    : isMultiplayer
+                      ? `📸 Ambil Pose #${(room?.currentShotIndex ?? 0) + 1} Bersama!`
+                      : shootMode === 'auto'
+                        ? `📸 Siap! Auto ${captureCount} Foto (${timerSec}s)`
+                        : soloPhotos[activeSlot]
+                          ? `🔄 Retake Pose #${activeSlot + 1}`
+                          : `📸 Jepret Pose #${activeSlot + 1}!`}
                 </button>
+              ) : (
+                <div className="rounded-2xl bg-[#FFF7E8] border border-[#D9B272]/40 p-3 text-center text-xs font-bold text-[#264A3D]">
+                  Kamera kamu siap! Menunggu Host memulai hitung mundur bersama…
+                </div>
+              )}
+
+              {!isMultiplayer && filledSoloPhotos.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSoloPhotos(Array.from({ length: captureCount }, () => null));
+                      setSelectedSlotIds([]);
+                      setActiveSlot(0);
+                    }}
+                    className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-3.5 py-2.5 text-xs font-bold text-[#6A6357] inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Reset
+                  </button>
+                  <button
+                    type="button"
+                    disabled={autoRunning || countdownNum !== null}
+                    onClick={() => {
+                      const chosen =
+                        selectedSlotIds.length > 0
+                          ? filledSoloPhotos.filter((p) => selectedSlotIds.includes(p.id))
+                          : filledSoloPhotos;
+                      stopCamera();
+                      onSoloComplete(chosen.length > 0 ? chosen : filledSoloPhotos);
+                    }}
+                    className="flex-1 temu-btn-forest rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    Lanjut Pilih &amp; Hias ({filledSoloPhotos.length})
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {isMultiplayer && isHost && roomShotIndicesDone.length > 0 && (
                 <button
                   type="button"
-                  disabled={autoRunning || countdownNum !== null}
                   onClick={() => {
-                    const chosen =
-                      selectedSlotIds.length > 0
-                        ? filledSoloPhotos.filter((p) => selectedSlotIds.includes(p.id))
-                        : filledSoloPhotos;
                     stopCamera();
-                    onSoloComplete(chosen.length > 0 ? chosen : filledSoloPhotos);
+                    onRoomProceedEditor?.();
                   }}
-                  className="flex-1 temu-btn-forest rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                  className="w-full temu-btn-forest rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                 >
-                  Lanjut Pilih &amp; Hias ({filledSoloPhotos.length})
+                  Lanjut Hias &amp; Cetak Bersama ({roomShotIndicesDone.length} Pose)
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
-              </div>
-            )}
-
-            {isMultiplayer && isHost && roomShotIndicesDone.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  stopCamera();
-                  onRoomProceedEditor?.();
-                }}
-                className="w-full temu-btn-forest rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
-              >
-                Lanjut Hias &amp; Cetak Bersama ({roomShotIndicesDone.length} Pose)
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            )}
+              )}
+            </div>
           </div>
 
           {isMultiplayer && room && (

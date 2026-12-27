@@ -32,7 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pendingReqCount = friendRequests.filter((r) => r.status === 'pending').length;
 
   return (
-    <div className="relative z-10 min-h-screen flex flex-col bg-transparent overflow-x-hidden pb-32 lg:pb-14">
+    <div className="relative z-10 min-h-screen flex flex-col bg-transparent overflow-x-hidden pb-24 lg:pb-14">
       {/* Luxury 3D Frosted Glass Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#D9B272]/30 temu-glass-3d">
         <div className="mx-auto max-w-6xl px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
@@ -136,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 sm:px-6 py-5 sm:py-8">{children}</main>
+      <main className="flex-1 mx-auto w-full max-w-6xl px-3 sm:px-6 py-3 sm:py-7">{children}</main>
 
       {/* Luxury Floating 3D Pill Bottom Navigation Bar (Mobile & Tablet Portrait) */}
       <nav

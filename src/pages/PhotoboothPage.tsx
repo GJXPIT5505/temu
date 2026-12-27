@@ -513,10 +513,10 @@ export function PhotoboothPage() {
   const currentStepIdx = STEP_LABELS.findIndex((s) => s.id === step);
 
   return (
-    <div className="space-y-6">
-      {/* 5-STEP VISUAL PROGRESS STEPPER PILL (Frame → Shoot → Pick → Style → Done) */}
+    <div className="space-y-3 sm:space-y-6">
+      {/* 5-STEP VISUAL PROGRESS STEPPER PILL (Compact on Mobile, Full on Desktop!) */}
       {step !== 'landing' && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => {
@@ -526,32 +526,32 @@ export function PhotoboothPage() {
               else if (step === 'style') setStep(room ? 'shoot' : 'pick');
               else if (step === 'done') setStep('style');
             }}
-            className="rounded-full bg-[#FFFDF9] hover:bg-[#F5E9D6] border border-[#24231F]/12 px-3.5 py-1.5 text-xs font-bold text-[#24231F] inline-flex items-center gap-1 shrink-0"
+            className="rounded-full bg-[#FFFDF9] hover:bg-[#F5E9D6] border border-[#24231F]/12 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#24231F] inline-flex items-center gap-1 shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back
+            <ArrowLeft className="h-3.5 w-3.5" /> <span className="hidden xs:inline sm:inline">Back</span>
           </button>
 
           <div className="flex-1 flex justify-center overflow-x-auto">
-            <div className="inline-flex items-center gap-1 sm:gap-2 rounded-full bg-white border border-[#24231F]/10 px-4 py-2 shadow-sm">
+            <div className="inline-flex items-center gap-1 sm:gap-2 rounded-full bg-white border border-[#24231F]/10 px-2.5 sm:px-4 py-1.5 sm:py-2 shadow-sm">
               {STEP_LABELS.map((s, idx) => {
                 const done = idx < currentStepIdx;
                 const active = idx === currentStepIdx;
                 return (
                   <React.Fragment key={s.id}>
-                    <div className="flex flex-col items-center gap-0.5 min-w-[40px]">
+                    <div className="flex flex-col items-center gap-0.5 min-w-[32px] sm:min-w-[40px]">
                       <span
-                        className={`h-6 w-6 rounded-full flex items-center justify-center text-[11px] font-black transition ${
+                        className={`h-5 w-5 sm:h-6 sm:w-6 rounded-full flex items-center justify-center text-[10px] sm:text-[11px] font-black transition ${
                           done
                             ? 'bg-[#3B82F6] text-white'
                             : active
-                              ? 'bg-[#D94B7A] text-white ring-4 ring-[#D94B7A]/20'
+                              ? 'bg-[#D94B7A] text-white ring-3 sm:ring-4 ring-[#D94B7A]/20'
                               : 'bg-[#F5E9D6] text-[#6A6357] border border-[#24231F]/15'
                         }`}
                       >
-                        {done ? <Check className="h-3.5 w-3.5" /> : active ? '●' : ''}
+                        {done ? <Check className="h-3 w-3 sm:h-3.5 sm:w-3.5" /> : active ? '●' : ''}
                       </span>
                       <span
-                        className={`text-[10px] font-extrabold ${
+                        className={`text-[9px] sm:text-[10px] font-extrabold ${
                           active ? 'text-[#D94B7A]' : done ? 'text-[#24231F]' : 'text-[#6A6357]'
                         }`}
                       >
@@ -560,7 +560,7 @@ export function PhotoboothPage() {
                     </div>
                     {idx < STEP_LABELS.length - 1 && (
                       <div
-                        className={`h-0.5 w-5 sm:w-9 rounded-full -mt-3 ${
+                        className={`h-0.5 w-3 sm:w-9 rounded-full -mt-3 ${
                           idx < currentStepIdx ? 'bg-[#3B82F6]' : 'bg-[#24231F]/15'
                         }`}
                       />
@@ -571,7 +571,7 @@ export function PhotoboothPage() {
             </div>
           </div>
 
-          <div className="w-16 hidden sm:block" />
+          <div className="w-12 hidden sm:block" />
         </div>
       )}
 
@@ -980,24 +980,24 @@ export function PhotoboothPage() {
         </>
       )}
 
-      {/* ==================== STEP 1: FRAME ("Pick a size" + "Pick a booth" — Screenshot 1 & 3!) ==================== */}
+      {/* ==================== STEP 1: FRAME ("Pick a size" + "Pick a booth" — Compact Zero-Scroll Mobile!) ==================== */}
       {step === 'frame' && (
-        <div className="space-y-6">
-          {/* Pick a size (4 cut, 2x2, 2 cut, Polaroid — Screenshot 1!) */}
-          <div className="space-y-3">
-            <div className="text-center space-y-1">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#24231F]">Pick a Size</h2>
-              <p className="text-xs sm:text-sm text-[#6A6357]">
+        <div className="space-y-4 sm:space-y-6">
+          {/* Pick a size (Single 4-col compact row on phones!) */}
+          <div className="space-y-2 sm:space-y-3">
+            <div className="text-center">
+              <h2 className="text-lg sm:text-3xl font-extrabold text-[#24231F]">Pick a Size</h2>
+              <p className="hidden sm:block text-sm text-[#6A6357]">
                 Pilih ukuran &amp; jumlah jepretan strip fotomu terlebih dahulu.
               </p>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-4xl mx-auto">
+            <div className="grid grid-cols-4 gap-2 sm:gap-3 max-w-4xl mx-auto">
               {(
                 [
-                  { id: '1x4' as StripLayoutId, count: 4 as const, title: '4 cut', sub: 'strip klasik 4 pose' },
-                  { id: '2x2' as StripLayoutId, count: 4 as const, title: '2 × 2', sub: '4 foto dalam 1 kartu' },
+                  { id: '1x4' as StripLayoutId, count: 4 as const, title: '4 cut', sub: 'strip klasik' },
+                  { id: '2x2' as StripLayoutId, count: 4 as const, title: '2 × 2', sub: '4 dalam kartu' },
                   { id: '1x2' as StripLayoutId, count: 2 as const, title: '2 cut', sub: '2 foto besar' },
-                  { id: '1x1' as StripLayoutId, count: 1 as const, title: 'Polaroid', sub: '1 foto ikonik' },
+                  { id: '1x1' as StripLayoutId, count: 1 as const, title: 'Polaroid', sub: '1 foto' },
                 ] as const
               ).map((sz) => {
                 const active = selectedLayoutId === sz.id;
@@ -1010,43 +1010,42 @@ export function PhotoboothPage() {
                       setCaptureCount(sz.count);
                       setEditorState((prev) => ({ ...prev, layoutId: sz.id }));
                     }}
-                    className={`rounded-3xl border-2 p-4 flex flex-col items-center justify-between gap-3 transition-all bg-white ${
+                    className={`rounded-2xl sm:rounded-3xl border-2 p-2 sm:p-4 flex flex-col items-center justify-between gap-1.5 sm:gap-3 transition-all bg-white ${
                       active
                         ? 'border-[#D94B7A] bg-[#FDF2F8]/60 shadow-md -translate-y-0.5'
                         : 'border-[#24231F]/10 hover:border-[#C96B45]/40'
                     }`}
                   >
-                    {/* Gradient Wireframe Diagram */}
-                    <div className="h-28 flex items-center justify-center w-full">
+                    <div className="h-14 sm:h-28 flex items-center justify-center w-full">
                       {sz.id === '1x4' && (
-                        <div className="h-28 w-10 rounded-md p-1 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-4 gap-1">
+                        <div className="h-14 w-5 sm:h-28 sm:w-10 rounded-sm sm:rounded-md p-0.5 sm:p-1 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-4 gap-0.5 sm:gap-1">
                           {[0, 1, 2, 3].map((i) => (
-                            <div key={i} className="bg-white rounded-[2px]" />
+                            <div key={i} className="bg-white rounded-[1px] sm:rounded-[2px]" />
                           ))}
                         </div>
                       )}
                       {sz.id === '2x2' && (
-                        <div className="h-20 w-28 rounded-md p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-cols-2 grid-rows-2 gap-1">
+                        <div className="h-10 w-14 sm:h-20 sm:w-28 rounded-sm sm:rounded-md p-1 sm:p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-cols-2 grid-rows-2 gap-0.5 sm:gap-1">
                           {[0, 1, 2, 3].map((i) => (
-                            <div key={i} className="bg-white rounded-[2px]" />
+                            <div key={i} className="bg-white rounded-[1px] sm:rounded-[2px]" />
                           ))}
                         </div>
                       )}
                       {sz.id === '1x2' && (
-                        <div className="h-28 w-20 rounded-md p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-2 gap-1.5">
-                          <div className="bg-white rounded-[2px]" />
-                          <div className="bg-white rounded-[2px]" />
+                        <div className="h-14 w-10 sm:h-28 sm:w-20 rounded-sm sm:rounded-md p-1 sm:p-1.5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] grid grid-rows-2 gap-0.5 sm:gap-1.5">
+                          <div className="bg-white rounded-[1px] sm:rounded-[2px]" />
+                          <div className="bg-white rounded-[1px] sm:rounded-[2px]" />
                         </div>
                       )}
                       {sz.id === '1x1' && (
-                        <div className="h-28 w-24 rounded-md p-1.5 pb-5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] flex">
-                          <div className="flex-1 bg-white rounded-[2px]" />
+                        <div className="h-14 w-12 sm:h-28 sm:w-24 rounded-sm sm:rounded-md p-1 pb-2.5 sm:p-1.5 sm:pb-5 bg-gradient-to-b from-[#EC4899] via-[#A855F7] to-[#6366F1] flex">
+                          <div className="flex-1 bg-white rounded-[1px] sm:rounded-[2px]" />
                         </div>
                       )}
                     </div>
                     <div className="text-center">
-                      <div className="text-sm font-extrabold text-[#24231F]">{sz.title}</div>
-                      <div className="text-[11px] font-medium text-[#6A6357]">{sz.sub}</div>
+                      <div className="text-[11px] sm:text-sm font-extrabold text-[#24231F]">{sz.title}</div>
+                      <div className="hidden sm:block text-[11px] font-medium text-[#6A6357]">{sz.sub}</div>
                     </div>
                   </button>
                 );
@@ -1054,28 +1053,33 @@ export function PhotoboothPage() {
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="text-center space-y-1">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#24231F]">Pick a Booth</h2>
-              <p className="text-xs text-[#6A6357]">
-                Pilih gaya frame &amp; tema photobooth (tetap bisa diganti lagi nanti di step Style).
-              </p>
+          {/* Pick a booth (Horizontal swipe carousel on mobile so CTA stays above the fold!) */}
+          <div className="space-y-2 sm:space-y-3">
+            <div className="flex items-center justify-between sm:justify-center">
+              <div className="sm:text-center">
+                <h2 className="text-base sm:text-2xl font-extrabold text-[#24231F]">Pick a Booth</h2>
+                <p className="hidden sm:block text-xs text-[#6A6357]">
+                  Pilih gaya frame &amp; tema photobooth (tetap bisa diganti lagi nanti di step Style).
+                </p>
+              </div>
+              <span className="sm:hidden text-[10.5px] font-bold text-[#6A6357]">Geser →</span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+            <div className="flex overflow-x-auto gap-2.5 pb-1.5 snap-x sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-3.5 sm:overflow-visible">
               {PHOTOBOOTH_TEMPLATES.map((tpl) => (
-                <BoothTemplateCard
-                  key={tpl.id}
-                  tpl={tpl}
-                  selected={selectedTemplateId === tpl.id}
-                  onSelect={() => {
-                    setSelectedTemplateId(tpl.id);
-                    setEditorState((prev) => ({
-                      ...createDefaultEditorState(tpl.id, selectedLayoutId),
-                      songLyricLines: prev.songLyricLines,
-                    }));
-                  }}
-                />
+                <div key={tpl.id} className="w-[152px] shrink-0 snap-start sm:w-auto">
+                  <BoothTemplateCard
+                    tpl={tpl}
+                    selected={selectedTemplateId === tpl.id}
+                    onSelect={() => {
+                      setSelectedTemplateId(tpl.id);
+                      setEditorState((prev) => ({
+                        ...createDefaultEditorState(tpl.id, selectedLayoutId),
+                        songLyricLines: prev.songLyricLines,
+                      }));
+                    }}
+                  />
+                </div>
               ))}
             </div>
           </div>
@@ -1084,7 +1088,7 @@ export function PhotoboothPage() {
             <button
               type="button"
               onClick={() => setStep('shoot')}
-              className="rounded-full bg-gradient-to-r from-[#C96B45] to-[#D94B7A] hover:brightness-105 text-white px-8 py-3.5 text-sm font-black shadow-lg inline-flex items-center gap-2"
+              className="w-full sm:w-auto rounded-full bg-gradient-to-r from-[#C96B45] to-[#D94B7A] hover:brightness-105 text-white px-8 py-3 sm:py-3.5 text-sm font-black shadow-lg inline-flex items-center justify-center gap-2"
             >
               Lanjut ke Kamera (Shoot) <ArrowRight className="h-4 w-4" />
             </button>
@@ -1224,11 +1228,11 @@ export function PhotoboothPage() {
         />
       )}
 
-      {/* ==================== STEP 5: DONE ("Your strip is ready" + Dispenser Machine — Screenshot 5!) ==================== */}
+      {/* ==================== STEP 5: DONE (Mobile shows Printed Strip FIRST + Quick Download!) ==================== */}
       {step === 'done' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Panel: HD Downloads, Booth Video, Wallpaper, Save, & Play Games Together */}
-          <div className="lg:col-span-7 temu-card rounded-[2rem] p-5 sm:p-7 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+          {/* Left Panel (Order 2 on Mobile so user sees their printed strip FIRST!): HD Downloads & Games */}
+          <div className="order-2 lg:order-1 lg:col-span-7 temu-card rounded-[1.75rem] sm:rounded-[2rem] p-4 sm:p-7 space-y-4 sm:space-y-5">
             <div className="text-center sm:text-left space-y-1">
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E9F2EC] px-3 py-0.5 text-[11px] font-extrabold text-[#264A3D]">
                 ✨ 100% Gratis · Tanpa Watermark Berbayar
@@ -1350,29 +1354,29 @@ export function PhotoboothPage() {
             </div>
           </div>
 
-          {/* Right Panel: Realistic Cream/Metallic Photobooth Dispenser Machine ("PHOTOS HERE ↓" — Screenshot 5!) */}
-          <div className="lg:col-span-5 flex justify-center">
-            <div className="w-full max-w-[360px] rounded-[2rem] bg-gradient-to-b from-[#F5F2EB] via-[#ECE7DC] to-[#DFD9CC] border-[3px] border-[#D4CEC0] p-5 shadow-[inset_0_2px_2px_rgba(255,255,255,0.95),0_22px_45px_-16px_rgba(36,35,31,0.38)] space-y-3">
-              <div className="text-center text-xs font-black tracking-[0.2em] text-[#9D174D] uppercase">
+          {/* Right Panel (Order 1 on Mobile so finished strip appears immediately!): Photobooth Dispenser Machine */}
+          <div className="order-1 lg:order-2 lg:col-span-5 flex justify-center">
+            <div className="w-full max-w-[320px] sm:max-w-[360px] rounded-[1.75rem] sm:rounded-[2rem] bg-gradient-to-b from-[#F5F2EB] via-[#ECE7DC] to-[#DFD9CC] border-[3px] border-[#D4CEC0] p-3.5 sm:p-5 shadow-[inset_0_2px_2px_rgba(255,255,255,0.95),0_22px_45px_-16px_rgba(36,35,31,0.38)] space-y-2.5 sm:space-y-3">
+              <div className="text-center text-[11px] sm:text-xs font-black tracking-[0.2em] text-[#9D174D] uppercase">
                 PHOTOS HERE ↓
               </div>
 
               {/* Chrome Dispenser Slot */}
-              <div className="rounded-2xl bg-gradient-to-b from-[#9CA3AF] via-[#E5E7EB] to-[#6B7280] p-2 shadow-inner">
-                <div className="h-5 w-full rounded-xl bg-gradient-to-b from-[#111827] to-[#27272A] shadow-[inset_0_4px_10px_rgba(0,0,0,0.9)]" />
+              <div className="rounded-2xl bg-gradient-to-b from-[#9CA3AF] via-[#E5E7EB] to-[#6B7280] p-1.5 sm:p-2 shadow-inner">
+                <div className="h-4 sm:h-5 w-full rounded-xl bg-gradient-to-b from-[#111827] to-[#27272A] shadow-[inset_0_4px_10px_rgba(0,0,0,0.9)]" />
               </div>
 
               {/* Strip Gliding Out of Slot */}
-              <div className="overflow-hidden -mt-4 pt-2 pb-4 flex justify-center">
+              <div className="overflow-hidden -mt-3 sm:-mt-4 pt-2 pb-2 sm:pb-4 flex justify-center">
                 <motion.div
-                  initial={{ y: -280, opacity: 0.4 }}
+                  initial={{ y: -240, opacity: 0.4 }}
                   animate={{ y: 0, opacity: 1 }}
-                  transition={{ duration: 1.5, ease: [0.22, 1, 0.36, 1] }}
+                  transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
                   className="w-[86%] flex justify-center"
                 >
                   <canvas
                     ref={doneCanvasRef}
-                    className="max-h-[520px] w-auto max-w-full rounded-xl shadow-[0_18px_36px_-10px_rgba(24,24,27,0.45)]"
+                    className="max-h-[340px] sm:max-h-[520px] w-auto max-w-full rounded-xl shadow-[0_18px_36px_-10px_rgba(24,24,27,0.45)]"
                   />
                 </motion.div>
               </div>

@@ -453,8 +453,8 @@ export function PhotoEditor({
         </button>
       </div>
 
-      {/* Main Decorate Split Layout: Left = Interactive Canvas + Selection Handles | Right = Sticker/Tool Deck */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Main Decorate Split Layout: Compact Preview + Tools Visible Together on Mobile! */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-start">
         {/* Live Strip Canvas with Real Bounding Box + Pink X & Blue Resize Handle (Screenshot 4!) */}
         <div className="lg:col-span-5 flex flex-col items-center">
           <div className="relative inline-block">
@@ -464,7 +464,7 @@ export function PhotoEditor({
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
-              className={`max-h-[68vh] w-auto max-w-full rounded-2xl shadow-[0_20px_44px_-14px_rgba(36,35,31,0.42)] touch-none ${
+              className={`max-h-[40dvh] lg:max-h-[68vh] w-auto max-w-full rounded-2xl shadow-[0_16px_36px_-14px_rgba(36,35,31,0.42)] touch-none ${
                 activeTab === 'doodle' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
               }`}
             />
@@ -518,9 +518,9 @@ export function PhotoEditor({
         </div>
 
         {/* Right Tool Deck */}
-        <div className="lg:col-span-7 rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 sm:p-5 space-y-4 shadow-sm">
+        <div className="lg:col-span-7 rounded-2xl sm:rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-3 sm:p-5 space-y-3 sm:space-y-4 shadow-sm">
           {/* Playful Segmented Pill Tabs */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-2xl bg-[#F5E9D6]/75 p-1">
+          <div className="grid grid-cols-6 gap-1 rounded-2xl bg-[#F5E9D6]/75 p-1">
             {TABS.map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -529,14 +529,14 @@ export function PhotoEditor({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 px-2 text-xs font-extrabold transition ${
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-xl py-1.5 sm:py-2 px-1 sm:px-2 text-[10px] sm:text-xs font-extrabold transition ${
                     active
                       ? 'bg-gradient-to-r from-[#C96B45] to-[#D94B7A] text-white shadow-sm'
                       : 'text-[#6A6357] hover:text-[#24231F]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.label}</span>
+                  <span className="truncate">{t.label}</span>
                 </button>
               );
             })}
@@ -562,7 +562,7 @@ export function PhotoEditor({
                 ))}
               </div>
 
-              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5 max-h-[340px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-5 gap-2 max-h-[210px] sm:max-h-[340px] overflow-y-auto pr-1">
                 {filteredStickers.map((spec) => (
                   <button
                     key={spec.id}
