@@ -1,11 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { Mic, Gamepad2, Camera, Users, ArrowRight, Calendar, Compass, RefreshCw, Coffee, ExternalLink, Heart, Plus, Trash2, Check } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Mic,
+  Gamepad2,
+  Camera,
+  Users,
+  ArrowRight,
+  Calendar,
+  Coffee,
+  ExternalLink,
+  Plus,
+  Trash2,
+  Check,
+  Sparkles,
+  Heart,
+} from 'lucide-react';
 import { GAMES_CATALOG } from '../../shared/gamesCatalog';
 import { useTemu } from '../context/TemuContext';
 import { TemuAvatar } from '../components/Illustrations';
 import { GameIllustration } from '../components/GameIllustrations';
-import { Tilt3D } from '../components/Tilt3D';
-import { formatLocalClock, getCurrentTimeVibe } from '../lib/timeVibe';
 import { playSfx } from '../games/soundSynth';
 import { SAWERIA_URL, formatRupiah } from '../components/SaweriaModal';
 
@@ -29,8 +41,6 @@ export function HomeDashboard() {
     deleteCommunityEvent,
   } = useTemu();
 
-  const [now, setNow] = useState(() => new Date());
-  const [quoteIdx, setQuoteIdx] = useState(() => Math.floor(Math.random() * 5));
   const [showCreateEvent, setShowCreateEvent] = useState(false);
   const [evTitle, setEvTitle] = useState('');
   const [evSchedule, setEvSchedule] = useState('');
@@ -54,476 +64,459 @@ export function HomeDashboard() {
     }
   };
 
-  // Keep real local clock & period accurate + auto-rotate Si Temu's quote every 6.5s
-  useEffect(() => {
-    const clockIv = setInterval(() => setNow(new Date()), 30_000);
-    const quoteIv = setInterval(() => {
-      setQuoteIdx((i) => i + 1);
-    }, 6500);
-    return () => {
-      clearInterval(clockIv);
-      clearInterval(quoteIv);
-    };
-  }, []);
-
-  const vibe = getCurrentTimeVibe(now);
-  const currentQuote = vibe.quotes[quoteIdx % vibe.quotes.length];
-
   const onlineFriends = communityUsers.filter((u) => friendIds.includes(u.id) && u.online);
-  const featuredGames = GAMES_CATALOG.filter((g) => g.featured);
+  const quickGames = GAMES_CATALOG.filter((g) => g.featured).slice(0, 4);
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Warm Luxury 3D Greeting Banner with Cute Si Temu Mascot */}
-      <section className="temu-card rounded-[1.75rem] sm:rounded-[2rem] p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-center">
-        <div className="lg:col-span-7 space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF7E8] border border-[#24231F]/10 pl-1.5 pr-3.5 py-1 text-[11px] font-semibold text-[#6A6357] max-w-full">
-            <img
-              src="/illustrations/temu-mascot.jpg"
-              alt="Si Temu"
-              className="h-5 w-5 rounded-full object-cover shrink-0"
-            />
-            <span className="truncate">Teman Jauh, Serasa Dekat · {user?.city ?? 'Nusantara'}</span>
-          </div>
-          <h1 className="text-[26px] sm:text-4xl font-extrabold tracking-tight leading-[1.15] text-[#24231F]">
-            Halo, {user?.displayName ?? 'Teman TEMU'}.{' '}
-            <span className="font-editorial italic font-normal text-[#C96B45]">{vibe.greetingQuestion}</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-[#6A6357] leading-relaxed max-w-xl">
-            Ada {rooms.length} Voice Room yang lagi hangat, {GAMES_CATALOG.length} game 3D interaktif ber-backsound seru buat mabar, dan
-            teman-teman dari seluruh Indonesia.
-          </p>
-          <div className="flex flex-wrap gap-2.5 pt-1.5">
-            <button
-              onClick={() => setRoute('rooms')}
-              className="temu-btn-primary rounded-full px-5 sm:px-6 py-2.5 text-xs font-bold inline-flex items-center gap-2"
-            >
-              <Mic className="h-4 w-4" />
-              Masuk Voice Room
-            </button>
-            <button
-              onClick={() => setRoute('games')}
-              className="temu-btn-secondary rounded-full px-5 sm:px-6 py-2.5 text-xs font-semibold inline-flex items-center gap-2"
-            >
-              <Gamepad2 className="h-4 w-4 text-[#264A3D]" />
-              Lihat {GAMES_CATALOG.length} Games 3D
-            </button>
-            <button
-              onClick={() => setRoute('photobooth')}
-              className="temu-btn-forest rounded-full px-5 sm:px-6 py-2.5 text-xs font-bold inline-flex items-center gap-2"
-            >
-              <Camera className="h-4 w-4 text-[#F4C66A]" />
-              📸 Photobooth
-            </button>
-          </div>
-        </div>
-
-        <div className="lg:col-span-5">
-          <Tilt3D
-            maxTilt={7}
-            className="rounded-3xl bg-gradient-to-br from-[#FFFDF5] via-[#FFFBEF] to-[#FBF0CE] border-2 border-[#EBC97C] p-3.5 sm:p-4 flex items-center gap-3 sm:gap-4 shadow-[inset_0_2px_2px_rgba(255,255,255,0.95),0_6px_0_rgba(196,154,68,0.28),0_20px_38px_-16px_rgba(58,42,24,0.28)]"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                playSfx('pop', 0.7);
-                setQuoteIdx((i) => i + 1);
-              }}
-              title="Klik Si Temu untuk ganti sapaan!"
-              className="shrink-0 focus:outline-none group"
-            >
-              <img
-                src="/illustrations/temu-mascot.jpg"
-                alt="Si Temu maskot lucu TEMU"
-                loading="lazy"
-                decoding="async"
-                className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl mix-blend-multiply animate-float-slow group-hover:scale-105 transition"
-              />
-            </button>
-            <div className="space-y-1.5 sm:space-y-2 flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-block rounded-full bg-[#D9962B] text-[#FFFDF9] px-2.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap">
-                  {vibe.badge} · {formatLocalClock(now)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSfx('pop', 0.65);
-                    setQuoteIdx((i) => i + 1);
-                  }}
-                  className="text-[#6A6357] hover:text-[#C96B45] p-1 rounded-full transition shrink-0"
-                  title="Ganti kata Si Temu"
-                  aria-label="Ganti kata Si Temu"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <p
-                key={currentQuote.text}
-                className="text-xs font-bold text-[#24231F] leading-snug transition-opacity duration-300"
-              >
-                “{currentQuote.text}”
-              </p>
-              <button
-                onClick={() => openGame(currentQuote.gameId)}
-                className="text-[11px] font-extrabold text-[#C96B45] hover:underline"
-              >
-                {currentQuote.ctaLabel}
-              </button>
-            </div>
-          </Tilt3D>
-        </div>
-      </section>
-
-      {/* Live Online Status Strip (Clickable to view online users) */}
-      <div className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/8 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <button
-          type="button"
-          onClick={() => setShowOnlineModal(true)}
-          className="flex flex-wrap items-center gap-2 text-[#6A6357] hover:text-[#24231F] transition text-left"
-        >
+    <div className="space-y-8 sm:space-y-10 max-w-5xl mx-auto">
+      {/* 1. CLEAN, CRYSTAL-CLEAR WELCOME HEADER (Instant clarity for new users!) */}
+      <section className="text-center space-y-3 pt-2 sm:pt-4">
+        <div className="inline-flex items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1 text-[11px] font-semibold text-[#6A6357] shadow-xs">
           <span
             className={`h-2 w-2 rounded-full ${
               serverOnline ? 'bg-[#2E7D5B] animate-pulse' : 'bg-[#C96B45]'
             }`}
           />
-          <span>
-            <strong className="text-[#264A3D] underline decoration-[#264A3D]/30 underline-offset-2">
-              {serverOnline ? Math.max(1, liveStats.onlineCount).toLocaleString('id-ID') : 0} orang online
-            </strong>
-            {' · '}
-            <strong className="text-[#24231F]">{liveStats.inRoomsCount} di Voice Room</strong>
-            {' · '}
-            <strong className="text-[#C96B45]">{liveStats.playingCount} sedang main</strong>
-          </span>
-        </button>
-        <button onClick={() => setRoute('friends')} className="font-semibold text-[#264A3D] hover:text-[#C96B45]">
-          Cari &amp; Tambah Teman →
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setShowOnlineModal(true)}
+            className="hover:text-[#24231F] transition"
+          >
+            {serverOnline
+              ? `${Math.max(1, liveStats.onlineCount).toLocaleString('id-ID')} teman sedang online`
+              : 'TemuKuy Nusantara'}
+          </button>
+          <span className="text-[#24231F]/20">·</span>
+          <span>100% Gratis di Browser</span>
+        </div>
 
-      {/* Main Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
-        <div className="lg:col-span-8 space-y-6">
-          {/* Live Voice Rooms */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">Voice Rooms Sedang Hangat</h2>
-              <button
-                onClick={() => setRoute('rooms')}
-                className="text-xs font-semibold text-[#264A3D] hover:text-[#C96B45] inline-flex items-center gap-1"
-              >
-                Semua room <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+        <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-[1.14] text-[#24231F]">
+          Halo{user?.displayName ? `, ${user.displayName}` : ''}!{' '}
+          <span className="font-editorial italic font-normal text-[#C96B45]">Mau seru-seruan apa?</span>
+        </h1>
 
-            {rooms.length === 0 ? (
-              <div className="temu-card p-6 text-center space-y-2">
-                <p className="text-sm font-bold text-[#24231F]">Belum ada Voice Room yang sedang buka.</p>
-                <p className="text-xs text-[#6A6357]">
-                  Buat room pertamamu sekarang dan bagikan link invite ke teman-temanmu!
-                </p>
-                <button
-                  onClick={() => setRoute('rooms')}
-                  className="mt-1 temu-btn-primary rounded-full px-5 py-2 text-xs font-bold"
-                >
-                  Buat Voice Room
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {rooms.slice(0, 4).map((room) => (
-                  <div key={room.id} className="temu-card temu-card-interactive p-5 flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-[#C96B45]">{room.category}</span>
-                        <span className="font-semibold text-[#264A3D]">
-                          {room.participants.length}/{room.capacity} orang
-                        </span>
-                      </div>
-                      <h3 className="mt-2 text-sm font-bold leading-snug">{room.name}</h3>
-                      <p className="mt-1 text-xs text-[#6A6357] line-clamp-2">{room.description}</p>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-[#24231F]/6 flex items-center justify-between">
-                      <div className="flex -space-x-2">
-                        {room.participants.slice(0, 4).map((p) => (
-                          <TemuAvatar
-                            key={p.userId}
-                            seed={p.avatarSeed}
-                            color={p.avatarColor}
-                            name={p.displayName}
-                            size={28}
-                            speaking={p.isSpeaking}
-                          />
-                        ))}
-                      </div>
-                      <button
-                        onClick={() => openVoiceRoom(room)}
-                        className="rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-[#FFFDF9] border border-[#24231F]/10 px-3.5 py-1.5 text-xs font-semibold transition"
-                      >
-                        Gabung
-                      </button>
-                    </div>
+        <p className="mx-auto max-w-xl text-sm sm:text-[15px] text-[#6A6357] leading-relaxed">
+          <strong className="text-[#24231F]">TemuKuy</strong> adalah ruang nongkrong online untuk{' '}
+          <strong className="text-[#24231F]">foto Photobooth bareng</strong>,{' '}
+          <strong className="text-[#24231F]">main {GAMES_CATALOG.length} game mabar</strong>, dan{' '}
+          <strong className="text-[#24231F]">ngobrol di Voice Room</strong> bersama pasangan, bestie, atau teman baru dari mana saja.
+        </p>
+      </section>
+
+      {/* 2. THREE CLEAN, AIRY PRIMARY ACTIVITY CARDS (Simple, visual, instant understanding!) */}
+      <section aria-label="Pilih aktivitas utama" className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* Card 1: Online Photobooth */}
+        <div
+          onClick={() => {
+            playSfx('pop', 0.65);
+            setRoute('photobooth');
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setRoute('photobooth')}
+          className="group rounded-[1.85rem] bg-[#FFFDF9] border border-[#24231F]/10 overflow-hidden shadow-[0_14px_34px_-18px_rgba(36,35,31,0.18)] hover:shadow-[0_22px_42px_-16px_rgba(217,75,122,0.28)] hover:-translate-y-1 transition-all cursor-pointer flex flex-col justify-between"
+        >
+          <div
+            style={{
+              backgroundImage: 'radial-gradient(rgba(217,75,122,0.16) 1.5px, transparent 1.5px)',
+              backgroundSize: '15px 15px',
+            }}
+            className="relative h-44 bg-[#FDF2F8] flex items-center justify-center p-4 overflow-hidden"
+          >
+            <span className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#9D174D] shadow-xs">
+              <Sparkles className="h-3 w-3" /> Favorit Baru
+            </span>
+            <div className="flex items-center gap-3">
+              <div className="-rotate-6 w-16 rounded-lg bg-white border border-[#F472B6]/40 p-1.5 shadow-md space-y-1 group-hover:-rotate-3 transition-transform">
+                {['🥰', '✌️', '🫶'].map((em, i) => (
+                  <div key={i} className="aspect-[4/3] rounded-xs bg-[#FCE7F3] flex items-center justify-center text-xs">
+                    {em}
                   </div>
                 ))}
               </div>
-            )}
+              <div className="rotate-6 w-16 rounded-lg bg-[#1E1D1B] border border-[#F4C66A] p-1.5 shadow-md space-y-1 group-hover:rotate-3 transition-transform">
+                {['😎', '💖', '✨'].map((em, i) => (
+                  <div key={i} className="aspect-[4/3] rounded-xs bg-[#FFF7E8] flex items-center justify-center text-xs">
+                    {em}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* Quick Play Featured Games WITH 3D Tilt Cards */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">Main Cepat — Game Populer</h2>
-              <button
-                onClick={() => setRoute('games')}
-                className="text-xs font-semibold text-[#C96B45] hover:underline inline-flex items-center gap-1"
-              >
-                Lihat semua {GAMES_CATALOG.length} game <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#D94B7A]">Solo · Couple · Group</div>
+              <h2 className="text-lg font-extrabold text-[#24231F]">Online Photobooth</h2>
+              <p className="text-xs text-[#6A6357] leading-relaxed">
+                Foto strip bareng meski beda kota! Pakai AI background, filter wajah lucu, lirik lagu, &amp; 40+ stiker 3D gratis.
+              </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {featuredGames.slice(0, 6).map((game) => (
-                <Tilt3D
-                  key={game.id}
-                  maxTilt={9}
-                  onClick={() => openGame(game.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => e.key === 'Enter' && openGame(game.id)}
-                  className="group temu-card p-3.5 text-left flex flex-col justify-between cursor-pointer hover:border-[#C96B45]/50"
+            <div className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#C96B45] to-[#D94B7A] text-white py-2.5 px-4 text-xs font-extrabold shadow-sm group-hover:brightness-105 transition">
+              <Camera className="h-3.5 w-3.5" />
+              Buka Photobooth
+              <ArrowRight className="h-3.5 w-3.5" />
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: 30+ Game Mabar */}
+        <div
+          onClick={() => {
+            playSfx('pop', 0.65);
+            setRoute('games');
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setRoute('games')}
+          className="group rounded-[1.85rem] bg-[#FFFDF9] border border-[#24231F]/10 overflow-hidden shadow-[0_14px_34px_-18px_rgba(36,35,31,0.18)] hover:shadow-[0_22px_42px_-16px_rgba(201,107,69,0.28)] hover:-translate-y-1 transition-all cursor-pointer flex flex-col justify-between"
+        >
+          <div
+            style={{
+              backgroundImage: 'radial-gradient(rgba(217,150,43,0.18) 1.5px, transparent 1.5px)',
+              backgroundSize: '15px 15px',
+            }}
+            className="relative h-44 bg-[#FEF9E7] flex items-center justify-center p-4 overflow-hidden"
+          >
+            <span className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#B45309] shadow-xs">
+              {GAMES_CATALOG.length} Game Gratis
+            </span>
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { em: '⚽', label: 'Bola 3D', bg: 'bg-[#DCFCE7]' },
+                { em: '🃏', label: 'Kartu SATU', bg: 'bg-[#DBEAFE]' },
+                { em: '♟️', label: 'Catur 3D', bg: 'bg-[#FEF3C7]' },
+                { em: '🕵️', label: 'Impostor', bg: 'bg-[#FCE7F3]' },
+              ].map((it) => (
+                <div
+                  key={it.label}
+                  className={`${it.bg} rounded-xl border border-white px-3 py-2 flex items-center gap-1.5 shadow-sm group-hover:scale-105 transition-transform`}
                 >
-                  <div>
-                    <GameIllustration gameId={game.id} accent={game.accent} />
-                    <h3 className="mt-3 text-sm font-bold group-hover:text-[#C96B45] transition">{game.title}</h3>
-                    <p className="mt-0.5 text-[11px] text-[#6A6357] line-clamp-2">{game.tagline}</p>
-                  </div>
-                  <span className="mt-2.5 text-[11px] font-semibold text-[#264A3D]">Mainkan 3D →</span>
-                </Tilt3D>
+                  <span className="text-base">{it.em}</span>
+                  <span className="text-[10.5px] font-extrabold text-[#24231F]">{it.label}</span>
+                </div>
               ))}
             </div>
           </div>
+
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#C96B45]">Main Sendiri / Bareng</div>
+              <h2 className="text-lg font-extrabold text-[#24231F]">Game Mabar 3D</h2>
+              <p className="text-xs text-[#6A6357] leading-relaxed">
+                Buat room mabar lalu kirim link ke teman! Ada Bola Kampung 3D, Kartu SATU, Bilyar, Catur, Tebak Gambar &amp; lainnya.
+              </p>
+            </div>
+            <div className="inline-flex items-center justify-center gap-2 rounded-full bg-[#24231F] text-[#FFFDF9] py-2.5 px-4 text-xs font-extrabold shadow-sm group-hover:bg-[#383630] transition">
+              <Gamepad2 className="h-3.5 w-3.5 text-[#F4C66A]" />
+              Pilih Game
+              <ArrowRight className="h-3.5 w-3.5" />
+            </div>
+          </div>
         </div>
 
-        {/* Right Sidebar */}
-        <div className="lg:col-span-4 space-y-5">
-          {/* Saweria Support & Live Supporters Card */}
-          <div className="rounded-[1.75rem] bg-[#FFFBEF] border-2 border-[#F2DC9B] p-5 space-y-3.5 shadow-[0_12px_28px_-18px_rgba(58,42,24,0.16)]">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#D9962B] text-[#FFFDF9] px-2.5 py-0.5 text-[10px] font-extrabold">
-                  <Coffee className="h-3 w-3" /> SAWERIA
-                </span>
-                <h3 className="mt-1.5 text-sm font-extrabold text-[#24231F]">Dukung TEMU Tetap Gratis!</h3>
-                <p className="text-[11px] text-[#6A6357] mt-0.5 leading-relaxed">
-                  Traktir kopi lewat Saweria (QRIS, GoPay, OVO, DANA) biar server voice &amp; game makin ngebut.
-                </p>
-              </div>
+        {/* Card 3: Voice Hangout Rooms */}
+        <div
+          onClick={() => {
+            playSfx('pop', 0.65);
+            setRoute('rooms');
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setRoute('rooms')}
+          className="group rounded-[1.85rem] bg-[#FFFDF9] border border-[#24231F]/10 overflow-hidden shadow-[0_14px_34px_-18px_rgba(36,35,31,0.18)] hover:shadow-[0_22px_42px_-16px_rgba(38,74,61,0.28)] hover:-translate-y-1 transition-all cursor-pointer flex flex-col justify-between"
+        >
+          <div
+            style={{
+              backgroundImage: 'radial-gradient(rgba(38,74,61,0.15) 1.5px, transparent 1.5px)',
+              backgroundSize: '15px 15px',
+            }}
+            className="relative h-44 bg-[#ECF5F0] flex flex-col items-center justify-center p-4 gap-2.5 overflow-hidden"
+          >
+            <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#264A3D] shadow-xs">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#2E7D5B] animate-pulse" />
+              {rooms.length > 0 ? `${rooms.length} Room Aktif` : 'Siap Buat Room'}
+            </span>
+            <div className="h-14 w-14 rounded-2xl bg-[#264A3D] text-[#F4C66A] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+              <Mic className="h-7 w-7" />
             </div>
+            <div className="flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-[10.5px] font-bold text-[#264A3D] shadow-xs">
+              <span>Angkringan</span>
+              <span>·</span>
+              <span>Mabar</span>
+              <span>·</span>
+              <span>Private Room</span>
+            </div>
+          </div>
 
-            <div className="flex gap-2">
-              <a
-                href={SAWERIA_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => playSfx('open', 0.75)}
-                className="flex-1 temu-btn-primary rounded-full py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#264A3D]">Open Mic · Listen Only</div>
+              <h2 className="text-lg font-extrabold text-[#24231F]">Voice Room Santai</h2>
+              <p className="text-xs text-[#6A6357] leading-relaxed">
+                Ngobrol langsung sambil main game atau foto bareng. Mic tetap aman — bisa dengar dulu atau ngobrol di private room.
+              </p>
+            </div>
+            <div className="inline-flex items-center justify-center gap-2 rounded-full bg-[#264A3D] text-[#FFFDF9] py-2.5 px-4 text-xs font-extrabold shadow-sm group-hover:bg-[#1D3A2F] transition">
+              <Mic className="h-3.5 w-3.5 text-[#F4C66A]" />
+              Masuk Voice Room
+              <ArrowRight className="h-3.5 w-3.5" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. ACTIVE VOICE ROOMS (Only appears prominently if rooms are actually live!) */}
+      {rooms.length > 0 && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#24231F]">Voice Room Sedang Ramai</h2>
+            <button
+              onClick={() => setRoute('rooms')}
+              className="text-xs font-bold text-[#264A3D] hover:text-[#C96B45] inline-flex items-center gap-1"
+            >
+              Semua room <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {rooms.slice(0, 2).map((room) => (
+              <div
+                key={room.id}
+                className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 flex items-center justify-between gap-3 shadow-xs hover:border-[#264A3D]/35 transition"
               >
-                <Coffee className="h-3.5 w-3.5" /> Traktir Saweria
-                <ExternalLink className="h-3 w-3" />
-              </a>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-[10.5px] font-bold">
+                    <span className="text-[#C96B45]">{room.category}</span>
+                    <span className="text-[#264A3D]">
+                      · {room.participants.length}/{room.capacity} orang
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-extrabold text-[#24231F] truncate">{room.name}</h3>
+                  <div className="flex -space-x-1.5 pt-0.5">
+                    {room.participants.slice(0, 4).map((p) => (
+                      <TemuAvatar
+                        key={p.userId}
+                        seed={p.avatarSeed}
+                        color={p.avatarColor}
+                        name={p.displayName}
+                        size={24}
+                        speaking={p.isSpeaking}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <button
+                  onClick={() => openVoiceRoom(room)}
+                  className="shrink-0 rounded-full bg-[#FFF7E8] hover:bg-[#264A3D] hover:text-white border border-[#24231F]/12 px-4 py-2 text-xs font-extrabold transition"
+                >
+                  Gabung
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 4. QUICK GAME PICKS (Clean 4-item row instead of dense 6-card wall) */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base sm:text-lg font-extrabold text-[#24231F]">Populer Minggu Ini</h2>
+          <button
+            onClick={() => setRoute('games')}
+            className="text-xs font-bold text-[#C96B45] hover:underline inline-flex items-center gap-1"
+          >
+            Semua {GAMES_CATALOG.length} game <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+          {quickGames.map((game) => (
+            <button
+              key={game.id}
+              type="button"
+              onClick={() => openGame(game.id)}
+              className="group rounded-3xl bg-[#FFFDF9] border border-[#24231F]/10 p-3 text-left hover:border-[#C96B45]/45 hover:-translate-y-0.5 transition shadow-xs"
+            >
+              <GameIllustration gameId={game.id} accent={game.accent} compact />
+              <div className="mt-2.5 text-xs sm:text-sm font-extrabold text-[#24231F] group-hover:text-[#C96B45] truncate transition">
+                {game.title}
+              </div>
+              <div className="text-[10.5px] text-[#6A6357] truncate">{game.durationLabel}</div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 5. CALM BOTTOM STRIP: Friends Online + Real-Time Community Events + Compact Saweria Support */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-[#24231F]/8">
+        {/* Friends Online */}
+        <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/8 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-extrabold text-[#24231F] inline-flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-[#C96B45]" /> Teman Online ({onlineFriends.length})
+            </h3>
+            <button onClick={() => setRoute('friends')} className="text-[11px] font-bold text-[#264A3D] hover:underline">
+              Cari Teman
+            </button>
+          </div>
+          {onlineFriends.length === 0 ? (
+            <p className="text-[11.5px] text-[#6A6357] leading-relaxed">
+              Belum ada teman yang online.{' '}
+              <button onClick={() => setRoute('explore')} className="font-bold text-[#C96B45] underline">
+                Kenalan di Explore
+              </button>
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {onlineFriends.slice(0, 4).map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setRoute('friends')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF7E8] border border-[#24231F]/10 pl-1 pr-2.5 py-1 text-[11px] font-bold hover:bg-[#F5E9D6]"
+                >
+                  <TemuAvatar seed={f.avatarSeed} color={f.avatarColor} name={f.displayName} size={22} />
+                  <span className="max-w-[90px] truncate">{f.displayName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Real-Time Community Events */}
+        <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/8 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-extrabold text-[#24231F] inline-flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-[#264A3D]" /> Event Komunitas ({communityEvents.length})
+            </h3>
+            {user && (
               <button
                 type="button"
-                onClick={() => setShowSaweriaModal(true)}
-                className="temu-btn-secondary rounded-full px-3.5 py-2 text-xs font-bold"
+                onClick={() => setShowCreateEvent((v) => !v)}
+                className="text-[11px] font-bold text-[#C96B45] hover:underline inline-flex items-center gap-0.5"
               >
-                QR Code
+                <Plus className="h-3 w-3" /> {showCreateEvent ? 'Tutup' : 'Buat'}
               </button>
-            </div>
-
-            {recentDonations.length > 0 && (
-              <div className="pt-2.5 border-t border-[#24231F]/10 space-y-1.5">
-                <div className="text-[11px] font-extrabold text-[#264A3D] flex items-center gap-1">
-                  <Heart className="h-3 w-3 text-[#C96B45]" /> Supporter Terbaru
-                </div>
-                {recentDonations.slice(0, 3).map((d) => (
-                  <div
-                    key={d.id}
-                    className="rounded-xl bg-[#FFFDF9] border border-[#24231F]/8 px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-[#24231F] truncate">{d.donatorName}</span>
-                      <span className="font-extrabold text-[#C96B45] shrink-0">{formatRupiah(d.amount)}</span>
-                    </div>
-                    {d.message && <p className="text-[10px] text-[#6A6357] truncate">“{d.message}”</p>}
-                  </div>
-                ))}
-              </div>
             )}
           </div>
 
-          <div className="temu-card p-5">
-            <div className="flex items-center justify-between mb-3.5">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <Users className="h-4 w-4 text-[#C96B45]" /> Teman Online ({onlineFriends.length})
-              </h3>
-              <button onClick={() => setRoute('friends')} className="text-xs font-semibold text-[#264A3D]">
-                Kelola
-              </button>
-            </div>
-            {onlineFriends.length === 0 ? (
-              <div className="text-xs text-[#6A6357] py-3">
-                Belum ada teman online.{' '}
-                <button onClick={() => setRoute('explore')} className="font-semibold text-[#C96B45] underline">
-                  Cari teman di Explore
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {onlineFriends.map((f) => (
-                  <div key={f.id} className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="relative">
-                        <TemuAvatar seed={f.avatarSeed} color={f.avatarColor} name={f.displayName} size={36} />
-                        <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#264A3D] ring-2 ring-[#FFFDF9]" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold truncate">{f.displayName}</div>
-                        <div className="text-[11px] text-[#6A6357] truncate">{f.city}</div>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setRoute('friends')}
-                      className="rounded-full bg-[#FFF7E8] border border-[#24231F]/10 px-3 py-1 text-[11px] font-semibold hover:bg-[#F4C66A]/50 transition"
-                    >
-                      Chat
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="temu-card p-5">
-            <div className="flex items-center justify-between mb-3.5">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-[#264A3D]" /> Event Komunitas ({communityEvents.length})
-              </h3>
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => setShowCreateEvent((v) => !v)}
-                  className="text-xs font-bold text-[#C96B45] hover:underline inline-flex items-center gap-0.5"
-                >
-                  <Plus className="h-3.5 w-3.5" /> {showCreateEvent ? 'Tutup' : 'Buat Event'}
-                </button>
-              )}
-            </div>
-
-            {showCreateEvent && (
-              <form onSubmit={handleCreateEvent} className="mb-3.5 rounded-2xl bg-[#FFF7E8] border border-[#24231F]/10 p-3 space-y-2">
+          {showCreateEvent && (
+            <form onSubmit={handleCreateEvent} className="rounded-2xl bg-[#FFF7E8] p-2.5 space-y-2">
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={90}
+                value={evTitle}
+                onChange={(e) => setEvTitle(e.target.value)}
+                placeholder="Nama event…"
+                className="w-full rounded-xl bg-white border border-[#24231F]/12 px-2.5 py-1.5 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
                 <input
                   type="text"
                   required
-                  minLength={3}
-                  maxLength={90}
-                  value={evTitle}
-                  onChange={(e) => setEvTitle(e.target.value)}
-                  placeholder="Nama event (cth. Mabar Impostor Malam Minggu)"
-                  className="w-full rounded-xl bg-white border border-[#24231F]/15 px-3 py-1.5 text-xs"
+                  maxLength={60}
+                  value={evSchedule}
+                  onChange={(e) => setEvSchedule(e.target.value)}
+                  placeholder="Sabtu, 20:00 WIB"
+                  className="rounded-xl bg-white border border-[#24231F]/12 px-2.5 py-1.5 text-xs"
                 />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    required
-                    maxLength={60}
-                    value={evSchedule}
-                    onChange={(e) => setEvSchedule(e.target.value)}
-                    placeholder="Jadwal (cth. Sabtu, 20:00 WIB)"
-                    className="rounded-xl bg-white border border-[#24231F]/15 px-3 py-1.5 text-xs"
-                  />
-                  <select
-                    value={evTag}
-                    onChange={(e) => setEvTag(e.target.value)}
-                    aria-label="Jenis event"
-                    className="rounded-xl bg-white border border-[#24231F]/15 px-2.5 py-1.5 text-xs font-semibold"
-                  >
-                    <option value="Komunitas">Komunitas</option>
-                    <option value="Turnamen">Turnamen</option>
-                    <option value="Voice Hangout">Voice Hangout</option>
-                    <option value="Mabar">Mabar</option>
-                  </select>
-                </div>
-                {evError && <p className="text-[11px] font-bold text-[#C96B45]">{evError}</p>}
-                <button type="submit" className="w-full temu-btn-primary rounded-full py-1.5 text-xs font-extrabold">
-                  Publikasikan Event Live
-                </button>
-              </form>
-            )}
-
-            {communityEvents.length === 0 ? (
-              <div className="rounded-2xl bg-[#FFF7E8]/70 border border-[#24231F]/6 px-4 py-5 text-center text-xs text-[#6A6357]">
-                Belum ada event komunitas saat ini.
+                <select
+                  value={evTag}
+                  onChange={(e) => setEvTag(e.target.value)}
+                  aria-label="Jenis event"
+                  className="rounded-xl bg-white border border-[#24231F]/12 px-2 py-1.5 text-xs font-semibold"
+                >
+                  <option value="Komunitas">Komunitas</option>
+                  <option value="Turnamen">Turnamen</option>
+                  <option value="Voice Hangout">Voice</option>
+                  <option value="Mabar">Mabar</option>
+                </select>
               </div>
-            ) : (
-              <div className="space-y-3">
-                {communityEvents.map((ev) => {
-                  const joined = Boolean(user && ev.participantIds.includes(user.id));
-                  const isHost = Boolean(user && ev.hostId === user.id);
-                  return (
-                    <div key={ev.id} className="rounded-2xl bg-[#FFF7E8] border border-[#24231F]/6 p-3.5">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#C96B45]">
-                        <span>{ev.tag}</span>
-                        <span>{ev.schedule}</span>
-                      </div>
-                      <div className="mt-1 text-xs font-bold text-[#24231F]">{ev.title}</div>
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#6A6357]">
-                          {ev.participantIds.length} bergabung · {ev.host}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void toggleJoinCommunityEvent(ev.id)}
-                            className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold inline-flex items-center gap-1 transition ${
-                              joined
-                                ? 'bg-[#E9F2EC] text-[#264A3D]'
-                                : 'bg-[#264A3D] text-[#FFFDF9] hover:bg-[#1E3B30]'
-                            }`}
-                          >
-                            {joined ? (
-                              <>
-                                <Check className="h-3 w-3" /> Ikut
-                              </>
-                            ) : (
-                              'Gabung'
-                            )}
-                          </button>
-                          {isHost && (
-                            <button
-                              type="button"
-                              onClick={() => void deleteCommunityEvent(ev.id)}
-                              title="Hapus event"
-                              className="p-1 rounded-full text-[#C96B45] hover:bg-[#FCEEEF]"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
+              {evError && <p className="text-[10.5px] font-bold text-[#C96B45]">{evError}</p>}
+              <button type="submit" className="w-full temu-btn-primary rounded-full py-1.5 text-xs font-extrabold">
+                Publikasikan
+              </button>
+            </form>
+          )}
+
+          {communityEvents.length === 0 ? (
+            <p className="text-[11.5px] text-[#6A6357]">Belum ada event aktif saat ini.</p>
+          ) : (
+            <div className="space-y-2">
+              {communityEvents.slice(0, 2).map((ev) => {
+                const joined = Boolean(user && ev.participantIds.includes(user.id));
+                const isHost = Boolean(user && ev.hostId === user.id);
+                return (
+                  <div key={ev.id} className="rounded-2xl bg-[#FFF7E8] px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11.5px] font-bold text-[#24231F] truncate">{ev.title}</div>
+                      <div className="text-[10px] text-[#6A6357] truncate">
+                        {ev.schedule} · {ev.participantIds.length} ikut
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void toggleJoinCommunityEvent(ev.id)}
+                        className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold inline-flex items-center gap-0.5 ${
+                          joined ? 'bg-[#E9F2EC] text-[#264A3D]' : 'bg-[#264A3D] text-white'
+                        }`}
+                      >
+                        {joined ? <Check className="h-3 w-3" /> : 'Ikut'}
+                      </button>
+                      {isHost && (
+                        <button
+                          type="button"
+                          onClick={() => void deleteCommunityEvent(ev.id)}
+                          className="p-1 text-[#C96B45]"
+                          title="Hapus event"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Compact Saweria Support */}
+        <div className="rounded-3xl bg-[#FFFDF9] border border-[#24231F]/8 p-4 flex flex-col justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-xs font-extrabold text-[#24231F] inline-flex items-center gap-1.5">
+              <Coffee className="h-3.5 w-3.5 text-[#D9962B]" /> Dukung TemuKuy Gratis
+            </h3>
+            <p className="text-[11.5px] text-[#6A6357] leading-relaxed">
+              Traktir kopi via Saweria agar server voice, game 3D &amp; photobooth tetap bebas iklan.
+            </p>
+            {recentDonations[0] && (
+              <p className="text-[10.5px] font-semibold text-[#264A3D] inline-flex items-center gap-1 pt-0.5">
+                <Heart className="h-3 w-3 text-[#C96B45]" /> Terbaru: {recentDonations[0].donatorName} ({formatRupiah(recentDonations[0].amount)})
+              </p>
             )}
-            <button
-              onClick={() => setRoute('explore')}
-              className="mt-4 w-full temu-btn-secondary rounded-full py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href={SAWERIA_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => playSfx('open', 0.75)}
+              className="flex-1 rounded-full bg-[#FDF4DC] hover:bg-[#F4C66A] border border-[#E5B85C] py-1.5 text-[11px] font-extrabold text-[#24231F] inline-flex items-center justify-center gap-1 transition"
             >
-              <Compass className="h-3.5 w-3.5" /> Jelajahi Komunitas
+              Traktir Saweria <ExternalLink className="h-3 w-3" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowSaweriaModal(true)}
+              className="rounded-full bg-[#FFF7E8] border border-[#24231F]/12 px-3 py-1.5 text-[11px] font-bold text-[#6A6357]"
+            >
+              QR
             </button>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  Camera,
+  Gamepad2,
   Mic,
   Calendar,
   MapPin,
@@ -155,17 +157,18 @@ export function LandingPage() {
           </div>
 
           <nav className="hidden md:flex items-center gap-7 text-[13.5px] font-semibold text-[#6A6357]" aria-label="Navigasi landing page">
-            <a href="#vibe-check" className="hover:text-[#24231F] transition">
-              Vibe Check
+            <button
+              type="button"
+              onClick={() => setRoute('photobooth')}
+              className="hover:text-[#24231F] transition inline-flex items-center gap-1"
+            >
+              Photobooth
+            </button>
+            <a href="#trending-games" className="hover:text-[#24231F] transition">
+              Games
             </a>
             <a href="#featured-rooms" className="hover:text-[#24231F] transition">
               Voice Rooms
-            </a>
-            <a href="#trending-games" className="hover:text-[#24231F] transition">
-              30 Games
-            </a>
-            <a href="#temukan-teman" className="hover:text-[#24231F] transition">
-              Temukan Teman
             </a>
             <a href="#faq" className="hover:text-[#24231F] transition">
               FAQ
@@ -201,53 +204,28 @@ export function LandingPage() {
       </header>
 
       <main>
-        {/* COZY PLAYFUL GEN-Z HERO */}
+        {/* CLEAN, CALM, INSTANTLY-UNDERSTANDABLE HERO */}
         <section className="relative pt-10 pb-14 sm:pt-16 sm:pb-20 px-4 sm:px-8 overflow-hidden">
           <div className="mx-auto max-w-4xl text-center relative">
-            {/* Cute Floating Sticker Pills (Desktop) */}
-            <motion.div
-              initial={{ opacity: 0, x: -16, rotate: -6 }}
-              animate={{ opacity: 1, x: 0, rotate: -6 }}
-              transition={{ duration: 0.5, delay: 0.25 }}
-              className="hidden lg:inline-flex items-center gap-2 temu-sticker px-3.5 py-1.5 text-xs font-bold text-[#264A3D] absolute -left-8 top-14"
-            >
-              <span className="h-2 w-2 rounded-full bg-[#264A3D] animate-pulse" />
-              Jogja · Bandung · Makassar
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, x: 16, rotate: 5 }}
-              animate={{ opacity: 1, x: 0, rotate: 5 }}
-              transition={{ duration: 0.5, delay: 0.3 }}
-              className="hidden lg:inline-flex items-center gap-1.5 temu-sticker px-3.5 py-1.5 text-xs font-bold text-[#C96B45] absolute -right-6 top-16"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> 30 Game Mabar Gratis
-            </motion.div>
-
-            {/* Cute Mascot Pill Tag */}
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45 }}
-              className="inline-flex items-center gap-2.5 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 pl-1.5 pr-4 py-1 text-xs font-semibold text-[#6A6357] shadow-xs"
+              transition={{ duration: 0.4 }}
+              className="inline-flex items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#24231F]/10 px-4 py-1.5 text-xs font-semibold text-[#6A6357] shadow-xs"
             >
-              <img
-                src="/illustrations/temu-mascot.jpg"
-                alt="Si Temu maskot lucu TEMU"
-                className="h-7 w-7 rounded-full object-cover border border-[#24231F]/10"
-              />
-              <span>Tempat nongkrong virtual Gen Z Indonesia · Bukan aplikasi dating</span>
+              <span className="h-2 w-2 rounded-full bg-[#2E7D5B] animate-pulse" />
+              <span>Ruang nongkrong online gratis · Bukan aplikasi dating</span>
             </motion.div>
 
             <motion.h1
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.06 }}
-              className="mt-6 text-5xl sm:text-7xl font-extrabold tracking-[-0.038em] leading-[1.01] text-[#24231F]"
+              className="mt-5 text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-[-0.036em] leading-[1.04] text-[#24231F]"
             >
               Teman Jauh,
               <br />
-              <span className="font-editorial italic font-normal text-[#C96B45] tracking-normal text-[1.14em]">
+              <span className="font-editorial italic font-normal text-[#C96B45] tracking-normal text-[1.12em]">
                 Serasa Dekat.
               </span>
             </motion.h1>
@@ -256,47 +234,94 @@ export function LandingPage() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.12 }}
-              className="mt-5 text-base sm:text-lg text-[#6A6357] max-w-xl mx-auto leading-relaxed"
+              className="mt-4 text-sm sm:text-lg text-[#6A6357] max-w-2xl mx-auto leading-relaxed"
             >
-              Ngobrol bareng, main game, dan temukan teman baru dari seluruh Indonesia. Di TEMU, jarak bukan lagi
-              alasan buat sepi.
+              Satu tempat simpel untuk <strong className="text-[#24231F]">foto Photobooth bareng</strong>,{' '}
+              <strong className="text-[#24231F]">main {GAMES_CATALOG.length} game mabar</strong>, dan{' '}
+              <strong className="text-[#24231F]">ngobrol di Voice Room</strong> bersama pasangan, bestie, atau teman baru — langsung dari browser tanpa install.
             </motion.p>
 
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.18 }}
-              className="mt-8 flex flex-wrap items-center justify-center gap-3"
+              className="mt-7 flex flex-wrap items-center justify-center gap-3"
             >
               <button
                 onClick={handleEnter}
                 className="temu-btn-primary rounded-full px-7 py-3.5 text-sm font-bold inline-flex items-center gap-2"
               >
-                <span>Masuk ke TEMU</span>
+                <span>{user ? 'Masuk ke Beranda' : 'Mulai Gratis Sekarang'}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
               <button
                 onClick={() => {
                   playSfx('pop', 0.7);
-                  setRoute('rooms');
+                  setRoute('photobooth');
                 }}
                 className="temu-btn-secondary rounded-full px-6 py-3.5 text-sm font-semibold inline-flex items-center gap-2"
               >
-                <Mic className="h-4 w-4 text-[#C96B45]" />
-                <span>Jelajahi Room</span>
+                <Camera className="h-4 w-4 text-[#D94B7A]" />
+                <span>Coba Photobooth</span>
               </button>
             </motion.div>
 
-            <p className="mt-4 text-xs font-semibold tracking-wide text-[#264A3D]/80">
-              Temu Teman. Temu Cerita. Temu Serunya.
-            </p>
+            {/* 3 Crystal-Clear Pillars (Explains the entire web app in 3 seconds!) */}
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.24 }}
+              className="mt-9 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-3xl mx-auto text-left"
+            >
+              <button
+                type="button"
+                onClick={() => setRoute('photobooth')}
+                className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 hover:border-[#D94B7A]/45 hover:-translate-y-0.5 transition shadow-xs"
+              >
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FDF2F8] text-[#D94B7A] mb-2">
+                  <Camera className="h-4.5 w-4.5" />
+                </div>
+                <div className="text-sm font-extrabold text-[#24231F]">Online Photobooth</div>
+                <p className="mt-0.5 text-xs text-[#6A6357] leading-relaxed">
+                  Foto strip bareng LDR/bestie, AI background &amp; 40+ stiker lucu.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRoute('games')}
+                className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 hover:border-[#C96B45]/45 hover:-translate-y-0.5 transition shadow-xs"
+              >
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF9E7] text-[#C96B45] mb-2">
+                  <Gamepad2 className="h-4.5 w-4.5" />
+                </div>
+                <div className="text-sm font-extrabold text-[#24231F]">{GAMES_CATALOG.length} Game Mabar</div>
+                <p className="mt-0.5 text-xs text-[#6A6357] leading-relaxed">
+                  Bola Kampung 3D, Kartu SATU, Impostor, Catur, Bilyar &amp; lainnya.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRoute('rooms')}
+                className="rounded-2xl bg-[#FFFDF9] border border-[#24231F]/10 p-4 hover:border-[#264A3D]/45 hover:-translate-y-0.5 transition shadow-xs"
+              >
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#ECF5F0] text-[#264A3D] mb-2">
+                  <Mic className="h-4.5 w-4.5" />
+                </div>
+                <div className="text-sm font-extrabold text-[#24231F]">Voice Hangout</div>
+                <p className="mt-0.5 text-xs text-[#6A6357] leading-relaxed">
+                  Ngobrol santai atau buka private room khusus tongkronganmu.
+                </p>
+              </button>
+            </motion.div>
           </div>
 
           {/* Full-breath 3D Interactive Gouache Hero Stage */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.2 }}
+            transition={{ duration: 0.6, delay: 0.28 }}
             className="mt-10 sm:mt-14 mx-auto max-w-5xl"
           >
             <Tilt3D maxTilt={4} scale={1.008} glareOpacity={0.22} className="rounded-[2.2rem]">
